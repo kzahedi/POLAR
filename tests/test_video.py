@@ -56,6 +56,10 @@ def test_an_old_video_is_not_written_over(tmp_path, monkeypatch):
     with pytest.raises(Problem, match="already there"):
         make("p", ["0"], str(tmp_path / "old.mp4"))
     assert (tmp_path / "old.mp4").read_bytes() == b"old"
+    with pytest.raises(Problem, match="no view"):
+        make("p", ["0"], str(tmp_path / "new.mp4"), view="behind")
+    with pytest.raises(Problem, match="slow"):
+        make("p", ["0"], str(tmp_path / "new.mp4"), slow=0)
     with pytest.raises(Problem, match="Only robots in YARS"):
         make("p", ["0"], str(tmp_path / "new.mp4"))
 

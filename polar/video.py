@@ -28,6 +28,7 @@ VIEW = (1200, 750)  # the picture of YARS
 LEGS = ("front left", "centre left", "rear left", "front right", "centre right", "rear right")
 FIRST = ("front left", "centre right", "rear left")  # these three stand together in a tripod gait
 PAST = 8.0  # seconds that the steps go back
+VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((4.0, 3.2, 0.7), (0.0, 0.0, 0.8))}  # front: as the robot file has it
 STRONGEST = 260  # connections that are drawn for each layer
 
 
@@ -51,9 +52,10 @@ class Part:
     practice: float  # hours that the robot has walked up to here
     copied: bool
     caption: str = ""
+    slow: float = 1.0  # so many times slower than it was
 
 
-def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, tell: Callable[[str], None] = print) -> Part:
+def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", slow: float = 1.0, tell: Callable[[str], None] = print) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time."""
     from polar.task import load_task, make_env
 
@@ -66,13 +68,13 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     policy, loan, env = Policy.load(file), Loan(run), None
     task = load_task(config["task"]["file"])
     rate, physics = round(about["steps_per_second"]), json.loads(Path(task(config["task"].get("settings")).robot_file()).read_text())["yars"]["simulator"]["frequency"]
-    every = max(round(physics / fps), 1)  # physics of YARS from one picture to the next
+    every = max(round(physics / fps / slow), 1)  # physics of YARS from one picture to the next
     folder.mkdir(parents=True, exist_ok=True)
     if new := {s.name: s.standard for s in task.settings if s.name not in config["task"].get("settings", {})}:
         tell(f"{run.name} is older than some settings of its task, these have their standard value: {new}")
     loan.take()
     try:
-        env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{VIEW[0]}x{VIEW[1]}+60+60", film=folder, film_every=every)
+        env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{VIEW[0]}x{VIEW[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
         feet = [next((i for i, n in enumerate(names) if n.startswith("contact") and leg in n), -1) for leg in LEGS]
@@ -102,7 +104,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     steps = before[-1]["steps"] if before else 0
     return Part(run.name, policy.version, [p for p, u in zip(pictures, use) if u], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of[use], 1 / rate, measures, ended,
-                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False))
+                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every)
 
 
 def curve(data: RunData) -> tuple[np.ndarray, np.ndarray]:
@@ -156,6 +158,8 @@ class Drawing:
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self._words(p, theme)
         p.drawImage(QRectF(40, 120, *VIEW), QImage(str(part.pictures[number])))
+        if part.slow < 0.99 or part.slow > 1.01:
+            self._text(p, 1222, 852, f"{part.slow:g} times slower", 24, "#101418", right=True, bold=True)
         self._steps(p, theme, step)
         self._network(p, theme, step)
         self._curve(p, theme)
@@ -268,7 +272,7 @@ class Drawing:
             self._text(p, left, 894, "start", 17, theme.MUTED)
             self._text(p, right, 894, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
         for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
-            if name in part.measures and (part.measures[name] > 0 or name == "Slipping"):  # a short clip has no whole step yet
+            if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping"):  # a short clip has too few whole steps
                 v = part.measures[name]
                 self._text(p, x, 982, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
                 self._text(p, x, 1014, text, 18, theme.MUTED)
@@ -301,8 +305,12 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
     return out
 
 
-def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", tell: Callable[[str], None] = print) -> Path:
+def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", view: str = "front", slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
     """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps"."""
+    if view not in VIEWS:
+        raise Problem(f'There is no view "{view}"; there are: {", ".join(VIEWS)}')
+    if not 0.25 <= slow <= 8:
+        raise Problem('"slow" must be from 0.25 to 8')
     commands, parts = Commands(), []
     folder = commands.path(run)
     target = Path(out).expanduser().resolve() if out else folder / "videos" / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
@@ -313,7 +321,7 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
         for k, which in enumerate(policies):
             which, _, caption = which.partition("=")
             other, _, number = which.rpartition(":")
-            parts.append(film(commands.path(other) if other else folder, number, seconds, fps, Path(space) / str(k), tell=tell))
+            parts.append(film(commands.path(other) if other else folder, number, seconds, fps, Path(space) / str(k), view=view, slow=slow, tell=tell))
             parts[-1].caption = caption
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
         return write(parts, target, title or f"{folder.name} learns to walk", fps, tell)

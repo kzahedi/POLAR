@@ -158,7 +158,7 @@ def _close_all() -> None:
 class Yars:
     """One running YARS with one robot. Not for several threads."""
 
-    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing, film: str | Path = "", film_every: int = 1):
+    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing, film: str | Path = "", film_every: int = 1, camera: tuple | None = None):
         self.window, self.timeout = window, timeout
         self._process: subprocess.Popen | None = None
         self._guard: subprocess.Popen | None = None
@@ -175,6 +175,8 @@ class Yars:
             build(first.get("robot", first))
             if film:
                 whole["yars"].get("screens", {}).get("screen", {}).pop("osd", None)  # no clock in the picture
+            if camera:  # where it stands and what it looks at, both from the robot
+                whole["yars"]["screens"]["screen"]["camera"] = {k: dict(zip("xyz", map(float, v))) for k, v in zip(("position", "lookAt"), camera)}
             file.write_text(json.dumps(_resolve(whole, robot.parent)))
             home = path.parent.parent if path.parent.name == "bin" else path.parent
             command = [str(path), "--xml", str(file)]

@@ -32,6 +32,8 @@ def main(arguments: list[str] | None = None) -> int:
     video.add_argument("--out", default="", help="the file (in the folder of the run)")
     video.add_argument("--seconds", type=float, default=12.0, help="for each policy (12)")
     video.add_argument("--fps", type=int, default=25, help="pictures per second (25)")
+    video.add_argument("--view", default="front", choices=("front", "side", "top", "low"), help="from where (front)")
+    video.add_argument("--slow", type=float, default=1.0, help="slow motion: 4 is four times slower (1)")
     video.add_argument("--title", default="", help="the words at the top")
     run = commands.add_parser("run", help="work on a run here, until it is stopped with Ctrl+C", description="Works on a run in this terminal. Ctrl+C saves it and ends it.")
     run.add_argument("folder", help="the folder of the run")
