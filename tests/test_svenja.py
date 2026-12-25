@@ -228,6 +228,17 @@ def test_legs_can_land_one_after_the_other_like_those_of_an_ant():
     assert lands[1] < lands[2] < lands[0] and lifts[1] == max(lifts)
 
 
+def test_a_foot_that_lifts_too_early_earns_nothing_for_it():
+    task = load_task("svenja")({})
+    task.gait, task.pace, task.turn = walk(), 0.5, lambda seconds: 0.98  # group 0 still stands, group 1 has landed
+    g = task.gait
+    g.since, g.down, g.bottom = [-1.0] * 6, [True] * 6, np.zeros(6)
+    assert task.tripod_rhythm() == pytest.approx(1)
+    for height in (0.2, 0.02):
+        g.down[0], g.bottom[0] = False, height
+        assert task.tripod_rhythm() == pytest.approx(2 / 3)
+
+
 def test_only_high_feet_cost():
     task = load_task("svenja")({})
     task.gait = walk()

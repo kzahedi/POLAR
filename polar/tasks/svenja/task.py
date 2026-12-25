@@ -261,12 +261,12 @@ class Svenja(Task):
         # Standing still or stamping on the spot brings nothing. Holding one leg up all the time loses its share,
         # and feet that tremble count as neither standing nor swinging.
         # A foot that should stand but is still in the air gets up to half, the more the lower it is: else she cannot
-        # find out that it is on the right way before it touches the ground.
+        # find out that it is on the right way before it touches the ground. One that lifts too early gets nothing.
         p, g, right = self.turn(self.rhythm), self.gait, 0.0
         for i, k in enumerate(GROUP):
             if g.steady(i) == (-1 if (swings := self._swings(p + 0.5 * k, i // 2)) else 1):
                 right += 1
-            elif not swings and not g.down[i]:
+            elif not swings and not g.down[i] and (p + 0.5 * k - SWINGS[self.landing][i // 2][1]) % 1 < 0.3:
                 right += 0.5 * min(1.0, max(0.0, 1 - g.bottom[i] / 0.3))
         right /= 6
         return max(0.0, 2 * right - 1) * min(1.0, max(0.0, self.pace / 0.3))
