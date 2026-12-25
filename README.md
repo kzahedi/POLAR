@@ -18,6 +18,8 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Symmetry:** if a robot is its own mirror image, left and right can share their weights. That halves what has to be learned.
 - **Several simulators at once**, and their number can be changed during a run.
 - **Tests without exploration:** a run tests its policy by itself every so many updates, always from the same starts, and shows the results as a second curve. The best policy is chosen by these tests.
+- **Tests whenever you like:** any saved policy, also with less friction or uphill, and as a series over several values. The results are kept with the run.
+- **Export:** a policy as a folder with numbers, names, ranges and an example that needs only numpy, to use it without POLAR.
 - **Levelled off:** POLAR says when the return has stopped growing. If you like, the run ends then.
 - **Several random starts:** the same run several times with other random numbers, one after the other, to see what was luck.
 - **Tidy up:** a right click on a run archives, renames or deletes it, gives it a note or a star, or frees up space.
@@ -81,6 +83,14 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 While she learns, YARS goes over her joints and contacts 125 times in each step instead of 250 as in her file. That takes a bit more than half of the time, and she walks nearly the same. Tests, videos and Live always use 250. It is the option `iterations` of a run; 0 is the number of the file.
 
 Use a YARS from 25 December 2026 or later (`e88f5cfb`). Older ones lack `damping`, which makes joints driven by torques hold like muscles, and she looks different there.
+
+Does she need the grip? This lets the newest policy walk twice at each value; the window has the same in the tab Policy under "Test":
+
+```sh
+.venv/bin/polar test svenja-1 last --series friction --values 0.5 0.75 1 1.5 2
+```
+
+Friction and slope can be changed. A push cannot: YARS moves a robot only by its own motors.
 
 ## Videos
 

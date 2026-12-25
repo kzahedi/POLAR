@@ -24,6 +24,7 @@ class Series:
     x: np.ndarray
     y: np.ndarray
     raw: np.ndarray | None = None  # before smoothing, drawn faintly behind
+    band: tuple[np.ndarray, np.ndarray] | None = None  # lower and upper border around the curve, at the same x
 
 
 @dataclass
@@ -176,6 +177,7 @@ class Plot(QWidget):
         for item in (self.low_edge, self.high_edge, self.spread):
             add(item, -10)
         self.lines: list[tuple[pg.PlotCurveItem, pg.PlotCurveItem]] = []
+        self.bands: dict[int, tuple[pg.PlotCurveItem, pg.PlotCurveItem, pg.FillBetweenItem]] = {}  # by the number of the series
         self.marks: list[pg.InfiniteLine] = []
         self.line = pg.InfiniteLine(angle=90, pen=pg.mkPen(theme.TEXT, width=1))
         self.line.setOpacity(0.55)
@@ -215,6 +217,7 @@ class Plot(QWidget):
                 heights.append(y)
             else:
                 faint.setData([], [])
+        self._draw_bands(picture.series, left, right, heights)
         if picture.spread is not None and len(picture.spread[0]) > 1:
             x, low, high = picture.spread
             self.low_edge.setData(x, low)
@@ -228,6 +231,25 @@ class Plot(QWidget):
         self._draw_marks(picture.marks)
         self.empty.setVisible(not any(len(h) for h in heights))
         self.show_values()
+
+    def _draw_bands(self, series: list[Series], left: float, right: float, heights: list[np.ndarray]) -> None:
+        for i, items in self.bands.items():
+            items[2].setVisible(i < len(series) and series[i].band is not None)
+        for i, s in enumerate(series):
+            if s.band is None:
+                continue
+            if i not in self.bands:
+                edges = pg.PlotCurveItem(pen=pg.mkPen(None)), pg.PlotCurveItem(pen=pg.mkPen(None))
+                self.bands[i] = (*edges, pg.FillBetweenItem(*edges))
+                for item in self.bands[i]:
+                    item.setZValue(-10)
+                    self.canvas.addItem(item, ignoreBounds=True)
+            low, high, fill = self.bands[i]
+            a, b = self._part(s.x, left, right)
+            low.setData(s.x, s.band[0])
+            high.setData(s.x, s.band[1])
+            fill.setBrush(pg.mkBrush(s.colour + "38"))
+            heights += [s.band[0][a:b], s.band[1][a:b]]
 
     @staticmethod
     def _part(x: np.ndarray, left: float, right: float) -> tuple[int, int]:

@@ -633,7 +633,7 @@ def test_all_panels_survive_when_every_run_goes(app, window, c):
     compare = window.places["Compare"].panel
     wait(app, lambda: len(compare._shown()) == 2)
     c.archive("two")  # not over the window, and it is only compared
-    wait(app, lambda: [run.name for run, _ in compare._shown()] == ["three"])
+    wait(app, lambda: [r.name for s in compare._shown() for r in s.runs] == ["three"])
     for name in ("three", "one"):
         c.archive(name)
         wait(app, lambda: name not in shown(window) and (window.run is None or window.run.name != name))
