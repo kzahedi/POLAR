@@ -12,8 +12,8 @@ import torch
 from torch import nn
 
 from polar.api import Fragment, Metric, Setting, TaskInfo, Term
-from polar.losses import Batch, beyond_the_range
-from polar.methods.base import STEPS, Method, Normaliser, clean, common_terms, copied, explained_variance, joint_groups, layer_sizes, network, network_settings, numbers, teacher_settings
+from polar.losses import Batch, Mirror, beyond_the_range, find_mirror
+from polar.methods.base import STEPS, Method, Normaliser, clean, common_terms, copied, explained_variance, joint_groups, layer_sizes, network, network_settings, numbers, share_sides, teacher_settings
 from polar.policy import HALF_LOG_2PI, Policy
 
 
@@ -64,6 +64,8 @@ class PPO(Method):
                 Setting("spread_after_teacher", "number", 0.2 if few else 0.1, "Exploration after copying the starting gait. Too much, and the noise destroys the gait before anything is learned.", 0.001, 2.0, live=False, group="Exploration"),
                 Setting("spread_lowest", "number", 0.05, "Exploration never becomes smaller than this. Raise it during a run if the return stands still.", 0.001, 2.0, group="Exploration"),
             ]
+        if isinstance(find_mirror(info), Mirror):
+            found.append(Setting("symmetric", "switch", info.mirrored is not None, "Left and right share their weights: a mirrored situation, half a step later, gets the mirrored commands. Half as many weights to learn, and every step teaches both sides. Switch it off if the robot shall limp, turn, or is not the same on both sides.", live=False, group="Networks"))
         return found + network_settings() + teacher_settings(info)
 
     @classmethod
@@ -111,6 +113,11 @@ class PPO(Method):
         self.actor = network([inputs, *layer_sizes(s["policy_layers"]), outputs], s["activation"], self.random, 0.01)
         self.critic = network([inputs, *layer_sizes(s["critic_layers"]), 1], s["activation"], self.random, 1.0)
         self.log_spread = None if info.discrete else nn.Parameter(torch.full((outputs,), math.log(s["spread_start"])))
+        self._ties = []
+        if s.get("symmetric"):
+            self._ties = [share_sides(self.actor, self.mirror, True), share_sides(self.critic, self.mirror, False)]
+            if self.log_spread is not None:
+                self.log_spread.register_hook(lambda g: (g + g[self.mirror.action_from]) / 2)
         self.seen = Normaliser(inputs)
         self.value_mean, self.value_spread, self._values_known = 0.0, 1.0, False
         self.rate = s["learning_rate"]
@@ -132,6 +139,14 @@ class PPO(Method):
                       layers=numbers(self.actor), activation=self.settings["activation"], spread=None if info.discrete else self.log_spread.detach().exp().numpy().copy(),
                       mean_seen=self.seen.mean_used.numpy().copy(), spread_seen=self.seen.spread_used.numpy().copy(),
                       critic=numbers(self.critic), critic_activation=self.settings["activation"], value_mean=self.value_mean, value_spread=self.value_spread)
+
+    def _both_sides(self, observations: torch.Tensor) -> torch.Tensor:
+        """With the mirrored ones, so that mean and spread are the same on both sides."""
+        return torch.cat([observations, self.mirror.observations(observations)]) if self._ties else observations
+
+    def _tie(self) -> None:
+        for tie in self._ties:
+            tie()
 
     # --- what the networks say ---
 
@@ -204,7 +219,7 @@ class PPO(Method):
         self.steps += n
         first = self.seen.count == 0
         if first and s["normalise"]:
-            self.seen.add(data["observations"])  # nothing was learned yet, so nothing has to stay the same
+            self.seen.add(self._both_sides(data["observations"]))  # nothing was learned yet, so nothing has to stay the same
         rewards = self._weighted(data["rewards"]).double().numpy()
         expected, expected_next = self._expect(data)
         advantages = self._advantages(fragments, rewards, expected, expected_next, s["gae_lambda"])
@@ -280,7 +295,8 @@ class PPO(Method):
             elif kl < s["kl_limit"] / 4:
                 self.rate = min(self.rate * 1.5, self.RATES[1])
         if not first and s["normalise"]:
-            self.seen.add(data["observations"], self.actor[0], self.critic[0])
+            self.seen.add(self._both_sides(data["observations"]), self.actor[0], self.critic[0])
+        self._tie()
         self.version += 1
         return clean(found | {"time to learn": time.perf_counter() - began})
 
@@ -317,7 +333,7 @@ class PPO(Method):
         self._begin()
         self._find_mirror(data)
         if s["normalise"]:
-            self.seen.add(data["observations"], *([self.actor[0], self.critic[0]] if self.seen.count else []))
+            self.seen.add(self._both_sides(data["observations"]), *([self.actor[0], self.critic[0]] if self.seen.count else []))
         data["seen"] = self._see(data["observations"])
         order = torch.randperm(len(data["seen"]), generator=self.random)
         aside, learn = order[: len(order) // 10], order[len(order) // 10:]
@@ -354,6 +370,7 @@ class PPO(Method):
         if self.log_spread is not None:
             with torch.no_grad():
                 self.log_spread.fill_(math.log(s["spread_after_teacher"]))
+        self._tie()
         self._new_optimiser()
         with torch.no_grad():
             found = {"loss: teacher": float(miss(aside)), "loss: teacher before": before, "explained variance": explained_variance(expected, reached),

@@ -3,6 +3,7 @@
 import io
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -264,3 +265,39 @@ def test_balances_the_pole(name, control, steps):
 @pytest.mark.parametrize("name", ["SAC", "TD3"])
 def test_balances_the_pole_from_memory(name):
     assert learns(name, ANY, 1, 40_000)
+
+
+def test_left_and_right_share_their_weights():
+    """The answer to a mirrored situation is the mirrored answer, always and exactly, also after learning, saving and loading."""
+    info = replace(robot(), mirrored=())
+    names = [c.name for c in info.actions]
+    assert next(s for s in method("PPO").settings_for(info) if s.name == "symmetric").standard
+    m = method("PPO")(info, {"epochs": 3}, seed=1)
+    x = torch.randn(200, len(info.observations), generator=torch.Generator().manual_seed(2))
+
+    def difference(m) -> float:
+        with torch.no_grad():
+            say = lambda x: (m._means(x), m.critic(m._see(x)))
+            (a, v), (b, w) = say(x), say(m.mirror.observations(x))
+            assert a.abs().max() > 0
+            return float(max((m.mirror.actions(a) - b).abs().max(), (v - w).abs().max()))
+
+    assert difference(m) < 1e-5
+    weights = m.actor[2].weight.detach().clone()
+    m.pretrain(invented(m, 2))
+    for _ in range(3):
+        m.update(invented(m, 2))
+        assert difference(m) < 1e-5
+    assert (m.actor[2].weight - weights).abs().max() > 0.01  # it did learn
+    spread = m.log_spread.detach()
+    assert torch.allclose(spread, spread[m.mirror.action_from])
+    assert len(m.actor[2].weight.detach().unique()) == m.actor[2].weight.numel() // 2
+    again = method("PPO")(info, {"epochs": 3}, seed=5)
+    again.load(m.state())
+    again.update(invented(again, 2))
+    assert difference(again) < 1e-5
+    p = m.policy()  # what drives the robot
+    seen = x[0].numpy()
+    assert p.act(m.mirror.observations(x[:1])[0].numpy(), explore=False)[0] == pytest.approx(m.mirror.actions(torch.tensor(p.act(seen, explore=False)[0])[None])[0].numpy(), abs=1e-5)
+    free = method("PPO")(info, {"symmetric": False, "epochs": 3}, seed=1)
+    assert difference(free) > 1e-3 and names

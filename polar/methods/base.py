@@ -98,6 +98,40 @@ def network(sizes: Sequence[int], activation: str, generator: torch.Generator, l
     return nn.Sequential(*parts)
 
 
+def share_sides(net: nn.Sequential, mirror: Mirror, commands: bool) -> Callable[[], None]:
+    """Left and right share their weights from now on: the network answers a mirrored situation with the mirrored commands, or a critic with the same value.
+
+    The neurons of a hidden layer are pairs, one for each side. A weight and its partner in the mirror are always equal, except
+    for the sign, so only half of them are free and every step teaches both sides. Returns what makes the pairs equal again to
+    the last digit; call it after learning, as rounding slowly drives them apart.
+    """
+    layers = [m for m in net if isinstance(m, nn.Linear)]
+    same = lambda n: (torch.arange(n), torch.ones(n))
+
+    def pairs(n: int) -> tuple[torch.Tensor, torch.Tensor]:
+        half = n // 2  # an odd one is its own partner
+        return torch.cat([torch.arange(half, 2 * half), torch.arange(half), torch.arange(2 * half, n)]), torch.ones(n)
+
+    ends = [(mirror.observation_from, mirror.observation_sign.float()), *(pairs(m.out_features) for m in layers[:-1]),
+            (mirror.action_from, mirror.action_sign.float()) if commands else same(layers[-1].out_features)]
+    rules = []
+    for m, (i, si), (o, so) in zip(layers, ends[:-1], ends[1:]):
+        rules += [(m.weight, lambda w, i=i, si=si, o=o, so=so: (w + so[:, None] * w[o][:, i] * si) / 2), (m.bias, lambda b, o=o, so=so: (b + so * b[o]) / 2)]
+
+    def tie() -> None:
+        with torch.no_grad():
+            for p, rule in rules:
+                p.copy_(rule(p))
+
+    tie()
+    with torch.no_grad():
+        for m in layers:
+            m.weight *= math.sqrt(2)  # the mean of two independent numbers is smaller than each of them
+    for p, rule in rules:
+        p.register_hook(rule)
+    return tie
+
+
 def numbers(net: nn.Module) -> list[tuple[np.ndarray, np.ndarray]]:
     """Weights (from, to) and bias of each layer, for a Policy."""
     return [(m.weight.detach().numpy().T.copy(), m.bias.detach().numpy().copy()) for m in net.modules() if isinstance(m, nn.Linear)]
