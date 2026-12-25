@@ -22,13 +22,13 @@ from typing import Any
 
 import numpy as np
 
-from polar import progress, rundata
+from polar import progress, rundata, tester
 from polar.run import changes
 from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
-NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
+NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back", "test_series", "cancel_test", "policy_tests", "export_policy")
 
 
 def root_folder() -> Path:
@@ -441,37 +441,48 @@ class Commands:
     def give_back(self, run: str = "", loan: int = 0) -> bool:
         return self._send(self.path(run), "give_back", {"loan": loan})
 
-    def test_policy(self, run: str = "", policy: str = "best", episodes: int = 5, seed: int = 1_000_000) -> dict:
-        """Lets a saved policy control the robot without exploration and gives back returns, reward terms and measures. "teacher" tests the starting gait. The same seed gives the same starts. If a run works, it lends one of its simulators for it."""
+    def test_policy(self, run: str = "", policy: str = "best", episodes: int = 5, seed: int = tester.SEED, conditions: dict | None = None, by: str = "person") -> dict:
+        """Lets a saved policy control the robot without exploration and gives back returns, reward terms and measures. "teacher" tests the starting gait. The same seed gives the same starts. `conditions` for a robot in YARS: {"friction": 0.5, "slope": 5}. If a run works, it lends one of its simulators for it. The result is kept, see policy_tests."""
         folder = self.path(run)
-        episodes, seed = changes.number("episodes", episodes, 1, 100, whole=True), changes.number("seed", seed, 0, 2**31 - 200, whole=True)
-        if policy == "teacher":
-            if not read_json(folder / "task.json").get("has_teacher"):
-                raise Problem("This task has no starting gait")
-            file = policy
-        else:
-            file = self._policy_file(folder, policy).name
-        lock = Lock(folder, "trial.lock")
-        if not lock.take():
-            raise Problem("Another test of this run is going on. Try again when it is done")
-        from polar.live import Loan
+        line = self._test(folder, policy, episodes, seed, conditions, by)
+        return _short({"run": folder.name, "policy": str(policy), "update": line["update"], "conditions": line["conditions"], "mean": line["rows"][0]["mean"], "episodes": line["rows"][0]["episodes"]})
 
-        loan = Loan(folder)
-        try:
-            loan.take()
-            result = self._trial({"folder": str(folder.resolve()), "policy": file, "episodes": episodes, "seed": seed})
-        finally:
-            lock.free()
-            loan.give_back()
-        found = result["episodes"]
-        mean = lambda values: float(np.mean([v for v in values if v is not None and np.isfinite(v)] or [np.nan]))
-        ends = {}
-        for e in found:
-            ends[e["ended"] or "time is up"] = ends.get(e["ended"] or "time is up", 0) + 1
-        summary = {"return": mean(e["return"] for e in found), "length": mean(e["length"] for e in found), "ends": ends}
-        for part in ("rewards", "measures"):
-            summary[part] = {n: mean(e[part].get(n) for e in found) for n in found[0][part]}
-        return _short(plain({"run": folder.name, "policy": str(policy), "update": result["version"], "mean": summary, "episodes": found}))
+    def test_series(self, condition: str, values: list | None = None, run: str = "", policy: str = "best", episodes: int = 2, seed: int = tester.SEED, conditions: dict | None = None, by: str = "person") -> dict:
+        """The same policy at several values of one condition, each time from the same starts. `conditions`: what else is different all the time."""
+        folder = self.path(run)
+        line = self._test(folder, policy, episodes, seed, conditions, by, condition, values)
+        return _short({"run": folder.name, "policy": str(policy), "update": line["update"], "conditions": line["conditions"], "condition": condition, "table": [{"value": r["value"], **r["mean"]} for r in line["rows"]], "cancelled": line.get("cancelled", False)})
+
+    def _test(self, folder: Path, policy: str, episodes: int, seed: int, given: dict | None, by: str, over: str = "", values: list | None = None) -> dict:
+        from polar import conditions
+
+        episodes, seed = changes.number("episodes", episodes, 1, 100, whole=True), changes.number("seed", seed, 0, 2**31 - 200, whole=True)
+        task = read_json(folder / "task.json")
+        given = conditions.checked(given, task)
+        if over:
+            values = conditions.series(over, values, task)
+            given.pop(over, None)
+        if policy == "teacher" and not task.get("has_teacher"):
+            raise Problem("This task has no starting gait")
+        return tester.test(folder, str(policy), None if policy == "teacher" else self._policy_file(folder, policy), episodes, seed, given, over, values, by)
+
+    def cancel_test(self, run: str = "") -> dict:
+        """Ends the test of a policy that is going on. Of a series the values that are done are kept."""
+        folder = self.path(run)
+        return {"run": folder.name, "cancelled": tester.cancel(folder)}
+
+    def policy_tests(self, run: str = "", last: int = 10) -> dict:
+        """The tests that a person or Claude asked for, the oldest first, and how far one is that is going on."""
+        folder = self.path(run)
+        rows = [{**{k: v for k, v in t.items() if k != "rows"}, "rows": [{"value": r["value"], **r["mean"]} for r in t["rows"]]} for t in tester.kept(folder, last)]
+        return _short({"run": folder.name, "going_on": tester.going(folder), "tests": rows})
+
+    def export_policy(self, run: str = "", policy: str = "best", to: str = "") -> dict:
+        """A folder with everything that is needed to use a policy without POLAR: weights, inputs, commands, and an example that needs only numpy."""
+        from polar.export import export
+
+        folder = self.path(run)
+        return export(folder, self._policy_file(folder, policy), Path(to).expanduser() if to else None, self.folder.resolve().parent / "exports")
 
     def tests(self, run: str = "", names: list[str] | str | None = None, last: int = 40) -> dict:
         """The tests without exploration that the run makes by itself, the oldest first, and whether it still gets better."""
@@ -500,22 +511,3 @@ class Commands:
                     row[name] = {"mean": float(np.mean(values)), "lowest": min(values), "highest": max(values)}
             rows.append({"update": update, "values": row})
         return _short({"group": group, "runs": [{"run": d.name, "seed": d.config["seed"], "state": true_status(d.folder)["state"], "update": d.status.get("update", 0), "tests": len(d.tests)} for d in data], "compared": len(tests), "tests": rows})
-
-    def _trial(self, given: dict) -> dict:
-        with tempfile.TemporaryFile("w+") as said:
-            process = subprocess.Popen([sys.executable, "-m", "polar.run.trial"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=said, text=True)
-            try:
-                process.stdin.write(json.dumps(given) + "\n")
-                process.stdin.flush()  # not closed: its end tells the other side to stop
-                line = process.stdout.readline()
-            finally:
-                process.stdin.close()
-                process.wait()
-            said.seek(0)
-            last = said.read().strip().splitlines()[-1:]
-        if not line:
-            raise Problem(f"The test ended without a result. {' '.join(last)}")
-        result = json.loads(line)
-        if "problem" in result:
-            raise Problem(f'The test did not work: {result["problem"]}')
-        return result

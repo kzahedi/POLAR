@@ -158,7 +158,7 @@ class Svenja(Task):
         half = [abs(self._sensor_values[j].real_high - self._sensor_values[j].real_low) / 2 for j in joints]
         self._own_joints, self._pull = joints, self.stiffness * np.array(half)
         self._push = self.damping * np.radians(half) / self.joint_speed
-        self._share = 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
+        self._share = self._smoothing()
         self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second, self.legs_collide)
 
     def begin(self) -> None:
@@ -181,6 +181,18 @@ class Svenja(Task):
         # Twice in a row, each with half of the time. That takes out twice as much trembling as once for the same delay.
         self.half_way = self.half_way + self._share * (action - self.half_way)
         return self.commands + self._share * (self.half_way - self.commands)
+
+    def explain_commands(self) -> list[str]:
+        out = [f"Smoothing. For each joint two values are kept, half_way and command. In each step: half_way = half_way + {self._smoothing():.6g} * (action - half_way), then command = command + {self._smoothing():.6g} * (half_way - command). At the start of an episode both are the commands with which she took her first pose. The observations \"command ...\" are this smoothed command."]
+        if self.control == "torque":
+            out.append("The command is a torque, not an angle: 1 is the full strength of the motor.")
+            if self.damping > 0:
+                out.append(f"Damping, inside of the motor: with v the command and w the speed of the joint in rad/s, the motor drives towards the speed v * {self.joint_speed / self.damping:g} rad/s and uses at most the share min(1, max(0.02, |v - {self.damping / self.joint_speed:g} * w|)) of its full strength. So a joint holds the harder, the faster the load moves it.")
+        return out
+
+    def _smoothing(self) -> float:
+        """The share of the way to a new command that is gone in one step."""
+        return 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
 
     def _feet(self) -> tuple[list[bool], np.ndarray, np.ndarray]:
         s = self.sensors

@@ -125,6 +125,7 @@ class Task:
     actions: tuple | list = ()  # Channel for commands of any size, or action(...) for choices; with a robot, all motors
     states: tuple | list = ()  # state(...), if a table can learn it
     iterations: int = 0  # with a robot: how often YARS goes over all joints and contacts in each step while it learns. Fewer are quicker but less exact; 0: as the file of the robot says
+    ahead: tuple[float, float] = (0.0, 1.0)  # with a robot: x and y of the direction in which it shall go. For tests on a slope
     mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
 
     rng: np.random.Generator
@@ -148,6 +149,12 @@ class Task:
     def command(self, action: np.ndarray) -> np.ndarray:
         """With a robot: what the motors get for this action. For example to make movements smoother."""
         return action
+
+    def explain_commands(self) -> list[str]:
+        """In words, for a policy that is used outside of POLAR: what happens to an action (-1..1) before it is a command to the motors. One entry for each step."""
+        if type(self).command is Task.command:
+            return []
+        return [inspect.cleandoc(type(self).command.__doc__ or "The task changes the action in its function command, see task.py").replace("\n", " ")]
 
     def after_step(self) -> None:
         """After each step, before reward, ends and measures are asked."""
