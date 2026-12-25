@@ -71,6 +71,8 @@ class Commands:
         self.called: list[tuple[str, dict]] = []
 
     def do(self, name: str, given: dict):
+        if name == "check":  # the window asks that by itself
+            return {"robot": "", "findings": []}
         self.called.append((name, given))
         if name == "tasks":
             return {"tasks": [{"name": "pole", "file": "pole", "text": "A pole on a cart"}, {"name": "svenja", "file": "svenja", "text": "An ant"}]}
