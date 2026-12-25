@@ -1,0 +1,123 @@
+# POLAR
+
+**Policy learning and analysis for robots.** A window for reinforcement learning on complex robots: pick a method, put the reward and the loss together, follow the learning with all its numbers, change almost anything while it runs, and look into the policy while it controls the robot.
+
+![The Learn tab: return, reward terms, measures of the walk, and the numbers of the policy and the critic](doc/pictures/learn.png)
+
+The first robot is Svenja, a simulated ant with six legs and 24 joints. She starts by copying a simple tripod rhythm and learns to walk like an ant: long, even steps, and feet that do not slide.
+
+## What it can do
+
+- **Methods:** PPO, SAC, TD3, and Q-learning with a table for small tasks.
+- **Reward:** a task is one Python file. Every reward term has a name, a weight and an explanation, and the weights can be changed during a run. The window shows at once what the last episodes would have earned with the new weights.
+- **Loss:** a list of terms with weights, for example policy, value, entropy, distance to a teacher, or size of the weights. Your own term is a Python file with one function, `loss(batch)`.
+- **Measures:** what matters but is not rewarded, such as how much the feet slide. They show whether a policy only exploits the reward.
+- **Policy:** the network with its structure and weights, for each saved version, or the matrix p(a|s) with labels for a table.
+- **Episodes:** each recorded episode step by step, with what the critic expected, the surprises, the commands and the contacts of the feet.
+- **Live:** the policy controls the robot while you watch its neurons. Disturb it, switch off a sensor, hold a value.
+- **Symmetry:** if a robot is its own mirror image, left and right can share their weights. That halves what has to be learned.
+- **Several simulators at once**, and their number can be changed during a run.
+- **MCP:** Claude and other assistants can use everything the window can.
+
+![The Policy tab: one neuron of the critic with everything it listens to](doc/pictures/policy.png)
+
+## Start
+
+POLAR needs Python 3.11 or newer. It was developed on macOS; Linux has not been tried yet.
+
+```sh
+git clone https://github.com/kzahedi/POLAR.git
+cd POLAR
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/polar
+```
+
+"New run" and the task "Pole on a cart" work at once, without a simulator. The pole is balanced after a few seconds of learning.
+
+The same from the command line:
+
+```sh
+.venv/bin/polar new pole --name first --until 200000 --start
+.venv/bin/polar status first
+```
+
+Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs.
+
+## Svenja
+
+Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR where its program is, in `~/.polar/settings.json`:
+
+```json
+{"yars": "/path/to/yars"}
+```
+
+```sh
+.venv/bin/polar new svenja --method PPO --simulators 2 --start
+```
+
+POLAR was developed with a YARS that has a few repairs which are not in its repository yet, among them the feet after a reset. With another version she may walk and look different.
+
+## Your own task
+
+```python
+from polar.task import Task, end, measure, observation, reward
+from polar.api import Channel
+
+
+class Cart(Task):
+    """A cart rolls to the middle and stays there."""
+
+    name = "Cart"
+    seconds = 10
+    actions = [Channel("force", -1, 1, "N")]
+
+    def begin(self):
+        self.x, self.v = self.rng.uniform(-1, 1), 0.0
+
+    def move(self, action):
+        self.v += 0.02 * float(action[0])
+        self.x += 0.02 * self.v
+
+    @observation(-2, 2, "m")
+    def place(self):
+        return self.x
+
+    @observation(-2, 2, "m/s")
+    def speed(self):
+        return self.v
+
+    @reward(1.0)
+    def in_the_middle(self):
+        """1 in the middle, less further away"""
+        return 1 - min(1.0, abs(self.x))
+
+    @measure(0, 2, "m")
+    def distance(self):
+        """Distance from the middle at the end"""
+        return abs(self.x)
+
+    @end
+    def gone(self):
+        return abs(self.x) > 2
+```
+
+Save it as `cart.py` and choose the file under "New run", or type `.venv/bin/polar new cart.py --start`. For a robot in YARS, `robot = "robot.json"` takes the place of `actions` and `move`; `polar/tasks/svenja` is a complete example.
+
+## With Claude
+
+`polar mcp` speaks the Model Context Protocol on standard input and output. For Claude Code:
+
+```sh
+claude mcp add polar -- /path/to/POLAR/.venv/bin/polar mcp
+```
+
+If the window is open, everything goes through it, so you see what happens. Every change is written down with who made it and why.
+
+## More
+
+- [doc/design.md](doc/design.md): what POLAR is for, and why it is built this way
+- [doc/architecture.md](doc/architecture.md): the parts and how they fit together, for a new method or a new panel
+- Tests: `.venv/bin/pip install -e ".[test]"`, then `.venv/bin/python -m pytest`
+
+MIT licence, see [LICENSE](LICENSE).
