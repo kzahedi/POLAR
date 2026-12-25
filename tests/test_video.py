@@ -1,6 +1,7 @@
 """The video export, without YARS: the pictures come from elsewhere."""
 
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -105,3 +106,12 @@ def test_an_explanation_is_in_the_large_picture(part):
     y = TOP + ALONE[1] - 60
     assert after.pixelColor(LEFT + 5, y).lightness() < before.pixelColor(LEFT + 5, y).lightness()
     assert after.pixelColor(LEFT + 5, y - 20) == before.pixelColor(LEFT + 5, y - 20)
+
+
+def test_a_simulator_that_saves_every_picture_is_noticed():
+    from polar.video import spaced
+
+    numbers = lambda n: [Path(f"{k}.png") for k in range(n)]
+    assert spaced(numbers(110), 8, 800) == numbers(110)  # 800 steps and some before the start, every eighth
+    left = spaced(numbers(880), 8, 800)
+    assert len(left) == 110 and left[-1].stem == "879" and left[-2].stem == "871"

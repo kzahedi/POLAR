@@ -56,7 +56,21 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 .venv/bin/polar new svenja --method PPO --simulators 2 --start
 ```
 
-POLAR was developed with a YARS that has a few repairs which are not in its repository yet, among them the feet after a reset. With another version she may walk and look different.
+POLAR was developed with a YARS that has a few changes which are not in its repository yet. Two matter: how steady the sensors of her feet are, and `damping`, which makes joints driven by torques hold like muscles. With another version she may walk and look different.
+
+## Videos
+
+```sh
+.venv/bin/polar video svenja-1 0 20 100 --title "Svenja learns to walk"
+```
+
+This films the policies of these updates and puts next to the robot which feet stand, how active the network is, and where on the learning curve she is. All three views show the same walk. More words and slow motion:
+
+```sh
+.venv/bin/polar video svenja-1 "0==Her feet still slide." "100==Now they hold." --views side front top --slow 2
+```
+
+It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each view. The file is put in the folder `videos` next to the runs.
 
 ## Your own task
 

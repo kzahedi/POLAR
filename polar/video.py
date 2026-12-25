@@ -101,8 +101,8 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         if env is not None:
             env.close()
         loan.give_back()
-    pictures = sorted(folder.glob("frame_*.png"))
     per_step, n = physics // rate, len(ground)
+    pictures = spaced(sorted(folder.glob("frame_*.png")), every, n * per_step)
     # The last picture belongs to the last step, and from there they go back evenly. The very last may be half written.
     step_of = n - 1 - (np.arange(len(pictures))[::-1] * every) // per_step
     use = (step_of >= 0) & (np.arange(len(pictures)) < len(pictures) - 1)
@@ -113,6 +113,11 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     return Part(run.name, policy.version, [p for p, u in zip(pictures, use) if u], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of[use], 1 / rate, measures, ended,
                 updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every, view=view, file=copy)
+
+
+def spaced(pictures: list[Path], every: int, physics: int) -> list[Path]:
+    """One picture for each n-th step of the physics. Not every YARS can leave pictures out; one that cannot has saved them all."""
+    return pictures[::-1][::every][::-1] if every > 1 and len(pictures) > physics * (1 + every) / 2 / every else pictures
 
 
 def curve(data: RunData) -> tuple[np.ndarray, np.ndarray]:
@@ -336,6 +341,8 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
         raise Problem(f'There is no view "{unknown[0]}"; there are: {", ".join(VIEWS)}')
     if len(views) not in (1, 3):
         raise Problem("Give one view, or three: a large one and two small ones")
+    if seconds < 3:
+        raise Problem("Film at least 3 seconds")
     if not 0.25 <= slow <= 8:
         raise Problem('"slow" must be from 0.25 to 8')
     commands, parts = Commands(), []
