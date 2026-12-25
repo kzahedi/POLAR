@@ -212,14 +212,19 @@ def test_random_starts_as_one_line(app, tmp_path):
 
 
 def test_the_choices_do_not_cover_each_other_in_a_small_window(app, tmp_path):
+    from PySide6.QtWidgets import QWidget
+
+    frame = QWidget()  # as in the window, which gives the page its size
     p = ComparePanel(None, tmp_path)
+    p.setParent(frame)
     p.show_run(run_of(tmp_path / "a"))
-    p.show()
+    frame.resize(1160, 600)
+    frame.show()
     for width in (1160, 660, 1160):
-        p.resize(width, 600)
-        wait(app, lambda: p.width() == width and p.smooth.isVisible())
-        app.processEvents()
+        p.setGeometry(0, 0, width, 600)
+        for _ in range(5):
+            app.processEvents()
         places = [w.geometry() for w in (p.which_metric, p.axis, p.smooth)]
         assert not any(a.intersects(b) for i, a in enumerate(places) for b in places[:i])
         assert all(g.right() <= width for g in places) and (places[2].top() > places[1].bottom()) == (width == 660)
-    p.close()
+    frame.close()
