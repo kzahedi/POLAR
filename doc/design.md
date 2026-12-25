@@ -1,10 +1,20 @@
 # POLAR: policy learning and analysis for robots
 
-Design, 25 December 2026. "POLAR" is a working name. Items marked *(proposal)* were not asked for in these words.
+Design, 25 December 2026. Items marked *(proposal)* were not asked for in these words.
 
 ## Intent
 
 A program with a window in which a person picks a reinforcement learning method for a complex robot, sets up reward and loss, follows the learning with all its metrics, and analyses the policy while it controls the robot. First test: Svenja, a simulated ant with 24 joint commands in YARS. Evolution made it walk, but its feet slide.
+
+**Built around reinforcement learning.** One agent learns from its own experience, step by step. So the window is not about populations, individuals or generations, but about the loop of RL:
+
+| Question | Where |
+|---|---|
+| What does the agent see, do and get? Observations, actions, reward, end of an episode, discount | Task |
+| How does it learn? Method, networks, loss, exploration, size of the updates | Method |
+| Does it learn, and if not, why? | Learn |
+| What did it experience? Single episodes, step by step | Episodes |
+| What has it learned? Policy and value function | Policy |
 
 **Goals**
 
@@ -92,25 +102,28 @@ class SvenjaWalk extends Experiment {
 
 ## The window
 
-**Set up:** robot and experiment, method, reward terms, loss terms, network, simulators. Unusual values are explained next to the field.
+**Task:** robot, observations (with their usual ranges and whether they are normalised), actions, reward terms with weights, reasons for the end of an episode, discount. A test drive with random actions or with the reference walk shows what each reward term gives before any learning.
+
+**Method:** the RL method with its own settings, the networks, the loss terms with weights, exploration, simulators. It says which methods fit the task: a table needs few states, SAC and TD3 need continuous actions.
 
 **Learn:** start, pause, continue, stop. Curves for
 
-- return and length of the episodes, each reward term, each measure
+- return and length of the episodes, with and without exploration; each reward term; each measure
 - each loss term, and the size of its gradient
-- how far the policy moved (KL), share of clipped actions, entropy and spread of each joint
-- how well the critic predicts (explained variance)
-- steps per second, and number of simulators
+- the policy: how far it moved per update (KL), share of clipped updates, entropy, spread of each joint
+- the critic: explained variance, expected against actual return; for SAC and TD3 also the size of the Q-values, which shows overestimation
+- the data: advantages, filling of the replay memory, steps per second, number of simulators
 
 Changes during a run are marked in the curves. Warnings in plain words *(proposal)*, for example "The policy changes too much per update", with what usually helps.
 
-**Analyse,** with the robot walking in YARS next to it, live or from any saved policy:
+**Episodes:** any episode as a timeline that can be scrubbed: reward by term, value expected by the critic, advantage (which moments the method takes as good or bad), actions with their spread, observations, step pattern. The moments with the largest surprise of the critic can be jumped to.
 
-- activity of all neurons, joint commands with their spread, sensors, step pattern
-- reward of each term now, and what the critic expected against what came
-- which sensors influence which joint at this moment (gradients)
-- experiments: switch off a sensor, a neuron or a leg; hold an input; push the robot; exploration on or off
-- pause, single steps, and saving a recording as CSV
+**Live:** the robot walks in YARS next to the window, controlled by the present or any saved policy.
+
+- the same signals as in Episodes, now
+- which observations influence which joint at this moment (gradients of the policy), and what the critic pays attention to (gradients of the value)
+- experiments: switch off an observation, a neuron or a leg; hold a value; push the robot; exploration on or off, or stronger
+- pause, single steps, saving as CSV
 
 **Policy:** what the policy itself looks like. The tab shows what fits the kind of policy, for the present one, or any saved one:
 
@@ -118,6 +131,7 @@ Changes during a run are marked in the curves. Warnings in plain words *(proposa
 - *A table p(a|s):* the matrix with the states as rows and the actions as columns, both with labels, for example "pole leans left, falls slowly" and "push right". Colour and number show the probability, each row adds up to 1. Rows can be sorted and searched, and show how often the state was visited, so that rows without experience are not taken seriously.
 - While the robot moves: the active neurons, or the present row and the chosen action, light up.
 - During learning: the difference from an earlier policy.
+- *The value function* in the same way: the critic as a network, or for a table the values Q(s, a) next to p(a|s). For two chosen observations, a map shows value and action over their ranges.
 
 **Compare:** curves and measures of several runs, and two saved policies from the same starts.
 
@@ -141,10 +155,10 @@ The licence is free to choose. *(proposal)* MIT, so that others can use it easil
 
 1. Connection, policy in Java, PPO. **Test:** it learns to balance a pole, a small built-in task without YARS; gradients of each loss term are checked numerically.
 2. Svenja as an experiment, two simulators, changing their number during a run. **Test:** it copies the calculated walk.
-3. The window: Set up, Learn and Policy for neural networks.
+3. The window: Task, Method, Learn and Policy for neural networks.
 4. MCP.
 5. Training Svenja. **Test:** against the calculated walk with the same measures and starts.
-6. Analyse and Compare.
+6. Episodes, Live and Compare.
 7. The table method with its view, then SAC and TD3. **Test:** the pole balancer again.
 8. README with Svenja as the example, then publishing.
 
