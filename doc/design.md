@@ -33,44 +33,60 @@ A program with a window in which a person picks a reinforcement learning method 
 
 | | For | Against |
 |---|---|---|
-| All in Python | one language, no connection between two programs, familiar to others | several simulators at once and a smooth window need more care |
-| **Java window, Python trainer (chosen)** | fast simulators and policy in Java, one installed app with a window; PyTorch does the gradients | two languages, one connection to look after; everything in Java is written anew |
+| **All in Python (chosen)** | one language; PyTorch does the gradients; familiar to people who work with RL; methods, rewards and loss terms are all plain Python | the window has to stay smooth while the computer is busy, so learning and simulators run in processes of their own |
+| Java window, Python trainer | strong typing, fast threads | two languages and a connection between them to look after |
 | All in Java | one program | gradients for every method and every loss term by hand |
+
+Python was chosen on the condition that it is as fast. Measured with Svenja, 6 episodes of 1000 steps for each simulator, starts of the episodes included:
+
+| | Steps per second |
+|---|---|
+| Java, one YARS | 609 to 641 |
+| Python, one YARS, with a network of 64 + 64 neurons in every step | 653 |
+| Python, two YARS, the same | 1272 together |
+
+Nearly all of the time is spent in YARS; the network takes about 0.01 ms of the 1.5 ms per step. Reward and measures are not in this test and will cost a little more.
 
 ## Parts
 
 ```
- Claude ── MCP ──┐
-                 ▼
- Window (Java) ──── local connection ──── Trainer (Python, PyTorch)
-   │  policy runs here                      loss, gradients, metrics
-   ├── YARS 1                                    
-   └── YARS 2 …                             
+ Claude ── MCP ──> Window (Qt) <── metrics, episodes ── Learner (PyTorch)
+                      │                                   │        ▲
+                      │ settings, start, pause     policy ▼        │ experience
+                      └──────────────────────────> Actor 1 + YARS 1
+                                                   Actor 2 + YARS 2 …
 ```
 
-- **Java** runs the simulators, the experiment (inputs, reward, end of an episode) and the policy itself. So nothing has to cross between the two programs in every step of the robot, and analysing works without the trainer.
-- **Python** gets finished pieces of experience, calculates loss and gradients, and returns new weights and metrics.
-- **The connection:** a socket in the file system that only this user can open. Each message is one line of JSON, then the numbers as 32-bit floats. The trainer first describes its methods: settings, loss terms and metrics with names, units, limits and explanations. The window builds its forms and curves from that, so a new method needs no Java.
-- **Check:** the same weights and inputs must give the same commands in Java and PyTorch, to 0.00001. This is tested, and also checked at the start of every run.
+- **Window:** Qt for Python (PySide6) with pyqtgraph for the curves. It never calculates anything long, so it stays smooth.
+- **Learner:** a process with the method, networks, loss and optimiser.
+- **Actors:** one process for each simulator. It runs the policy, reward and measures, and sends whole pieces of experience.
+- If one actor or its YARS crashes, it is started again and the run goes on. If the window is closed, it asks whether the run should go on without it.
+- **A method** is one Python class that describes its settings, loss terms and metrics with names, units, limits and explanations. The window builds its forms and curves from that, so a new method needs no change in the window.
+- **Packages** are installed only into an environment of the project, not into the system.
 
 ## The experiment
 
-One Java file for each task:
+One Python file for each task:
 
-```java
-class SvenjaWalk extends Experiment {
-  SvenjaWalk() {
-    robot("ant-3.json"); seconds(20);
-    inputs("(sensor|contact binary) *");
-    clock(5.5);                                  // sine and cosine of the step rhythm, in s
-    reward("forward", 1.0, () -> min(speed(), 0.5));
-    reward("sliding feet", -0.5, this::sliding);
-    reward("rocking body", -0.2, this::rocking);
-    end("fell", () -> height.now() < 0.6);
-    reference("walk.json");                      // the calculated walk
-    measure("Step length", 0, 3, this::stride);  // shown, but not rewarded
-  }
-}
+```python
+class SvenjaWalk(Task):
+    robot = "ant-3.json"
+    seconds = 20
+    discount = 0.99
+    observe = ["sensor *", "contact binary *", Clock(5.5)]   # sine and cosine of the step rhythm, in s
+    reference = "walk.csv"                                   # the calculated walk
+
+    @reward(1.0)
+    def forward(self): return min(self.speed(), 0.5)
+
+    @reward(-0.5)
+    def sliding_feet(self): ...
+
+    @end
+    def fell(self): return self.height < 0.6
+
+    @measure(0, 3)                                           # shown, but not rewarded
+    def step_length(self): ...
 ```
 
 - Every reward term is saved unweighted. Its weight can be changed during a run.
@@ -145,7 +161,7 @@ One folder for each run: settings with every change and its time, metrics and ep
 
 ## Written from scratch
 
-Nothing is taken from NMODE: no code, no window parts, no look, no file formats. The connection to YARS is written anew from the description of its protocol in YARS. The pole balancer for the tests is written anew too. The window gets a look of its own.
+Nothing is taken from NMODE: no code, no window parts, no look, no file formats. The connection to YARS is written anew from its protocol. The pole balancer for the tests is written anew too. The window gets a look of its own.
 
 From outside come only the robot model of Svenja and the calculated walk. The measures for her walk are written again, with the same definitions, so that results can be compared with those of the evolution.
 
@@ -153,7 +169,7 @@ The licence is free to choose. *(proposal)* MIT, so that others can use it easil
 
 ## Order of work, each with its test
 
-1. Connection, policy in Java, PPO. **Test:** it learns to balance a pole, a small built-in task without YARS; gradients of each loss term are checked numerically.
+1. Connection to YARS, tasks, PPO. **Test:** it learns to balance a pole, a small built-in task without YARS; gradients of each loss term are checked numerically.
 2. Svenja as an experiment, two simulators, changing their number during a run. **Test:** it copies the calculated walk.
 3. The window: Task, Method, Learn and Policy for neural networks.
 4. MCP.
