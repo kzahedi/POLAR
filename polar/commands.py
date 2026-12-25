@@ -281,7 +281,10 @@ class Commands:
         else:
             self._make(name, config, plan, info, about, by)
         if after:
-            begin.start_after(self, name, after, by, "")
+            try:
+                begin.start_after(self, name, after, by, "")
+            except Problem as e:
+                raise Problem(f"{name} is made, but it does not wait for {after}: {e}") from e
         return (self.start(name) if start and not after else self.status(name)) | ({"notes": plan.notes} if plan.notes else {})
 
     def _make(self, name: str, config: dict, plan: begin.Plan, info, about: dict, by: str) -> None:
@@ -420,9 +423,15 @@ class Commands:
             append(folder / "changes.jsonl", [{"time": time.time(), "steps": status["steps"], "update": status["update"], "by": by, "what": {f"deleted/{what}": [len(files), len(files) - len(gone)]}} | ({"why": why} if why else {})])
         return {"run": folder.name, "deleted": len(gone), "left": len(files) - len(gone), "megabytes": round(sum(sizes[p] for p in gone) / 1e6, 1)}
 
-    def plan(self, task: str = "", method: str = "", like: str = "", from_run: str | None = None, from_policy: str = "", task_settings: dict | None = None) -> dict:
-        """What new_run would make from this, with everything that can be set. Makes nothing."""
-        return begin.describe(begin.plan(self, task, method, like, from_run, from_policy, task_settings), [p.name for p in self.runs()])
+    def plan(self, task: str = "", method: str = "", like: str = "", from_run: str | None = None, from_policy: str = "", task_settings: dict | None = None, settings: dict | None = None) -> dict:
+        """What new_run would make from this, with everything that can be set, before `settings` are changed in it. Makes nothing. "problem" says why it would not work with them."""
+        plan, problem = begin.plan(self, task, method, like, from_run, from_policy, task_settings, settings), ""
+        try:
+            config, _ = changes.apply(plan.config, plan.info.to_json(), plan.about, {"settings": settings}, begun=False)
+            self._check(config, plan.start)
+        except Problem as e:
+            problem = str(e)
+        return begin.describe(plan, [p.name for p in self.runs()]) | {"problem": problem}
 
     def start_after(self, run: str, after: str = "", by: str = "person", why: str = "") -> dict:
         """The run begins by itself when the run `after` has finished, also while that one works. If others wait for it already, it comes after them. Empty: it does not wait any more."""

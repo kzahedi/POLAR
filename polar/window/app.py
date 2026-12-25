@@ -18,12 +18,14 @@ from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, Q
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QInputDialog, QListView, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
 
+from polar.begin import candidates
 from polar.rundata import Lines, RunData, runs
 from polar.window import theme, words
 from polar.window.actions import Actions
 from polar.window.columns import columns
 from polar.window.door import HOME, Answer, Door
 from polar.window.new_run import NewRun, most_simulators
+from polar.window.waiting import Waiting
 from polar.window.widgets import Stepper, app_font, button, column, draw_spark, dress, row, rule, text
 from polar.window.work import background
 
@@ -337,7 +339,10 @@ class Window(QMainWindow):
         self.none.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.none.setContentsMargins(16, 60, 16, 0)
         self.controls = Controls(self.actions)
-        head = row(text("Runs", "heading"), None, button("New run", "", self.new_run))
+        self.waiting = Waiting(self.actions, folder, lambda: self.run)
+        self.like = button("Like this", "quiet", lambda: self.run and self.new_run_like(self.run.folder), "A new run with everything the chosen run has. You change what shall be different")
+        self.like.hide()
+        head = row(text("Runs", "heading"), None, self.like, button("New run", "", self.new_run), gap=4)
         head.setContentsMargins(18, 14, 16, 10)
         side = QWidget()
         side.setObjectName("side")
@@ -346,6 +351,7 @@ class Window(QMainWindow):
         side.setFixedWidth(280)
         side.setLayout(column(head, self.none, self.list, rule(), self.controls, gap=0, margins=(0, 0, 1, 0)))
         side.layout().setStretch(2, 1)
+        side.layout().insertWidget(side.layout().count() - 2, self.waiting)  # above the box of the chosen run
         self.side_layout = side.layout()
 
         self.tabs = QTabBar()
@@ -460,6 +466,8 @@ class Window(QMainWindow):
             self.run = run
             self.setWindowTitle(f"{run.name} – POLAR")
             self.controls.show_run(run)
+            self.like.show()
+            self.waiting.clock.start(0)
             for place in self.places.values():
                 place.run = run
             for place in self.places.values():
@@ -497,8 +505,17 @@ class Window(QMainWindow):
         else:
             place.refresh()
 
-    def new_run(self) -> None:
-        dialog = NewRun(self.actions, [p.name for p in self.shorts], self)
+    def new_run_like(self, folder: Path) -> None:
+        """The dialog with everything that this run has."""
+        self.new_run(folder.name)
+
+    def start_after(self, folder: Path) -> None:
+        """Lets a run wait for another one, for a menu."""
+        ahead = lambda found: self.waiting.ask(folder.name, found) if found else self.say(f"No other run is working that {folder.name} could wait for.")
+        background(self, lambda: candidates(runs(self.folder), folder), ahead, self.actions.problem)
+
+    def new_run(self, like: str = "") -> None:
+        dialog = NewRun(self.actions, [p.name for p in self.shorts], self, like)
         dialog.made.connect(lambda name: self.choose(self.folder / name))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.open()
@@ -534,7 +551,7 @@ class Window(QMainWindow):
         """The person sees what Claude does."""
         run = Path(given.get("run") or (found.get("run", "") if isinstance(found, dict) else "")).name
         of = f" {run}" if run else " the run"
-        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss."}.get(name, "")
+        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss.", "start_after": f"Claude put{of} into the queue: it begins after {found.get('after')}." if isinstance(found, dict) and found.get("after") else f"Claude took{of} out of the queue."}.get(name, "")
         if name == "change" and isinstance(found, dict) and found.get("what"):
             said = f"Claude changed{of}: {words.change_text(found['what'])}." + (f" {given['why']}" if given.get("why") else "")
         if said:

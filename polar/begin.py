@@ -34,6 +34,7 @@ class Plan:
         self.about: dict = {}  # the description of its method
         self.notes: list[str] = []  # what a person should know, in whole sentences
         self.original: dict | None = None  # the config that the run it is like would have today
+        self.task_before: dict = {}  # settings of the task without what a person has changed; the standard is left out
         self.own_file = False  # the task file is a copy in the folder of a run
         self.start: Start | None = None
 
@@ -171,7 +172,7 @@ def plan(commands: Commands, task: str = "", method: str = "", like: str = "", f
         base = {}
         if p.start and p.start.source["task"]["file"] == commands._task_file(task):  # the policy knows its body, so the task is set as it was there
             base = _known(p.start.had["task"], commands._task(task)[1].settings)
-        p.config = _standard(commands, p, task, kind, base | wanted)
+        p.config, p.task_before = _standard(commands, p, task, kind, base | wanted), base
         if p.start:
             brings = {n: p.start.had["settings"][n] for n in NETWORK if n in p.start.had["settings"] and n in p.config["method"]["settings"]}
             p.config["method"]["settings"] |= brings
@@ -186,7 +187,7 @@ def plan(commands: Commands, task: str = "", method: str = "", like: str = "", f
         try:
             items = load_task(file).settings
             carried = _carry("setting of the task", had["task"], [s.__dict__ for s in items], folder.name, notes)
-            p.config = _standard(commands, p, file, kind, carried | wanted)
+            p.config, p.task_before = _standard(commands, p, file, kind, carried | wanted), carried
         except (Problem, OSError, ValueError) as e:
             if p.own_file and not task:
                 raise Problem(f"The copy of the task file that {folder.name} kept cannot be used alone: {e}. Give a task file with \"task\"") from e
@@ -324,7 +325,7 @@ def remember(folder: Path, p: Plan, config: dict, by: str) -> None:
 
 
 def describe(p: Plan, taken) -> dict:
-    """For the dialog: everything that can be set, with its values, as JSON."""
+    """For the dialog: everything that can be set, with the values it has before a person changes any, as JSON."""
     c = p.config
     items = lambda found, values: [i | {"value": values.get(i["name"], i["standard"])} for i in found]
     texts = {t["name"]: t.get("text", "") for t in p.about["losses"]}
@@ -337,7 +338,7 @@ def describe(p: Plan, taken) -> dict:
         "settings": items(p.about["settings"], c["method"]["settings"]),
         "losses": [{"name": n, "text": texts.get(n, ""), **t} for n, t in c["losses"].items()],
         "rewards": [{"name": t.name, "text": t.text, "weight": c["rewards"][t.name]} for t in p.info.rewards],
-        "task_settings": items([s.__dict__ | {"choices": list(s.choices)} for s in p.info.settings], c["task"]["settings"]),
+        "task_settings": items([s.__dict__ | {"choices": list(s.choices)} for s in p.info.settings], p.task_before),
         "options": items(changes.options(p.info.to_json()), c["options"]),
         "simulators": c["simulators"], "seed": c["seed"], "until": c["until"], "from": said, "notes": p.notes,
     }
@@ -367,6 +368,19 @@ def queue(folders: list[Path]) -> list[dict]:
             ordered.append({"run": found[name], "after": name, "state": status[name]["state"]})
             name = found[name]
     return ordered
+
+
+def candidates(folders: list[Path], folder: Path) -> list[str]:
+    """After which runs this one could begin: those that work, or wait themselves. Nothing if it works itself or has done its steps."""
+    now = true_status(folder)
+    if now["state"] in WORKING or _done(read_json(folder / "config.json"), now):
+        return []
+    links = {q["after"]: q["run"] for q in queue(folders)}
+    behind = {folder.name}
+    while (last := next((r for a, r in links.items() if a in behind and r not in behind), None)):
+        behind.add(last)
+    working = [p.name for p in folders if true_status(p)["state"] in WORKING]
+    return [n for n in dict.fromkeys(working + list(links.values())) if n not in behind]
 
 
 def _set_next(commands: Commands, folder: Path, name: str, by: str, why: str) -> None:
@@ -402,7 +416,17 @@ def can_wait_for(commands: Commands, after: str) -> Path:
     status = true_status(first)
     if status["state"] == "finished" or _done(read_json(first / "config.json"), status):
         raise Problem(f"{first.name} has finished already. A run that shall follow it can start now")
+    last = commands.path(_last(commands, first.name))
+    _set_next(commands, last, read_json(last / "config.json").get("next", ""), "", "")  # changes nothing, but tells now whether it can be done, before a new run is made for it
     return first
+
+
+def _last(commands: Commands, name: str) -> str:
+    """The end of the queue that begins with this run."""
+    links = {q["after"]: q["run"] for q in queue(commands.runs())}
+    while name in links:
+        name = links[name]
+    return name
 
 
 def start_after(commands: Commands, run: str, after: str, by: str, why: str) -> dict:
@@ -433,10 +457,7 @@ def start_after(commands: Commands, run: str, after: str, by: str, why: str) -> 
             raise Problem(f"{first.name} already begins after {folder.name}")
     if before:
         _take_out(commands, folder, before, by, why)
-        links = {q["after"]: q["run"] for q in queue(commands.runs())}
-    last = first.name
-    while last in links:
-        last = links[last]
+    last = _last(commands, first.name)
     _set_next(commands, commands.path(last), folder.name, by, why)
     return {"run": folder.name, "after": last, "queue": queue(commands.runs())}
 

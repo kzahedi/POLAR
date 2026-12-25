@@ -26,7 +26,7 @@ class LossRow(QWidget):
 
     edited, again = Signal(), Signal(str)
 
-    def __init__(self, name: str, says: str, weight: float, on: bool, file: str = ""):
+    def __init__(self, name: str, says: str, weight: float, on: bool, file: str = "", curve: bool = True):
         super().__init__()
         self.name, self.kept = name, (weight, on)
         self.on = QCheckBox(words.title(name))
@@ -39,7 +39,7 @@ class LossRow(QWidget):
         self.value, self.spark = text("", "muted"), Spark(theme.SERIES[0], 74)
         self.value.setFixedWidth(62)
         self.value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        head = row(self.on, None, self.spark, self.value, self.weight, gap=8)
+        head = row(self.on, None, *((self.spark, self.value) if curve else ()), self.weight, gap=8)
         parts = [head]
         if file:
             says = f"{says}  Your own, from {Path(file).name}".strip()
@@ -47,7 +47,7 @@ class LossRow(QWidget):
             under = row(text(says, "small", wrap=True), gap=8)
             under.setContentsMargins(22, 0, 0, 0)
             under.setStretch(0, 1)
-            if file:
+            if file and curve:
                 under.addWidget(button("Load again", "quiet", lambda: self.again.emit(file), "Reads the file once more after you changed it"))
             parts.append(under)
         self.setLayout(column(*parts, gap=1))
