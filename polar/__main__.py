@@ -26,6 +26,13 @@ def main(arguments: list[str] | None = None) -> int:
     delete.add_argument("run", help="name of the run")
     delete.add_argument("what", choices=("recordings", "policies", "set aside"), help='"set aside" is what was learned after the last saved state before a crash')
     delete.add_argument("--keep", type=int, default=0, help="so many recordings or policies stay (0)")
+    video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run in YARS, with its steps, its network and the learning curve. Needs ffmpeg.")
+    video.add_argument("run", help="name of the run")
+    video.add_argument("policies", nargs="+", help='numbers of updates, "best" or "newest"; from another run and with a caption: "svenja-3:0=Her first steps"')
+    video.add_argument("--out", default="", help="the file (in the folder of the run)")
+    video.add_argument("--seconds", type=float, default=12.0, help="for each policy (12)")
+    video.add_argument("--fps", type=int, default=25, help="pictures per second (25)")
+    video.add_argument("--title", default="", help="the words at the top")
     run = commands.add_parser("run", help="work on a run here, until it is stopped with Ctrl+C", description="Works on a run in this terminal. Ctrl+C saves it and ends it.")
     run.add_argument("folder", help="the folder of the run")
     commands.add_parser("mcp", help="let Claude use POLAR (Model Context Protocol)", description="Speaks the Model Context Protocol on standard input and output. Meant to be started by Claude.")
@@ -48,6 +55,11 @@ def main(arguments: list[str] | None = None) -> int:
             from polar.run.runner import Runner
 
             return Runner(given["folder"]).run()
+        if command == "video":
+            from polar.video import make
+
+            print(make(**given))
+            return 0
         from polar.commands import Commands
 
         found = Commands().do({"new": "new_run"}.get(command, command), given)

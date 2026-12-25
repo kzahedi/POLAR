@@ -158,7 +158,7 @@ def _close_all() -> None:
 class Yars:
     """One running YARS with one robot. Not for several threads."""
 
-    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing):
+    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing, film: str | Path = "", film_every: int = 1):
         self.window, self.timeout = window, timeout
         self._process: subprocess.Popen | None = None
         self._guard: subprocess.Popen | None = None
@@ -177,6 +177,9 @@ class Yars:
             home = path.parent.parent if path.parent.name == "bin" else path.parent
             command = [str(path), "--xml", str(file)]
             command += ["--geometry", geometry] if window else ["--nogui"]
+            if film:  # YARS saves its pictures in this folder, one for each step of its physics, or for each n-th one
+                command += ["--capture", "--framesDirectory", str(film), "--captureDirectory", str(film)]
+            self._more = {"YARS_FRAME_STEP": str(film_every)} if film else {}
             self._start(command, self._stage(home, robot) if window else home)
             self._connect()
             self._check(self._configuration())
@@ -269,7 +272,7 @@ class Yars:
         return stage
 
     def _start(self, command: list[str], folder: Path) -> None:
-        self._process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self._process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | self._more)
         # Without Python, YARS would wait for commands for ever and keep a processor busy. This small helper ends it as
         # soon as Python is gone, for whatever reason, because then its input ends.
         self._guard = subprocess.Popen(["/bin/sh", "-c", f"read x; kill -9 {self._process.pid} 2>/dev/null"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

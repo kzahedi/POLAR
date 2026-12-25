@@ -320,7 +320,7 @@ def _info(task: Task) -> TaskInfo:
 class TaskEnv:
     """A robot in its task: what api.Env asks for."""
 
-    def __init__(self, task: Task, window: bool = False):
+    def __init__(self, task: Task, window: bool = False, **yars):
         self.task, self.info = task, _info(task)
         self._ends = [(m["name"], f) for m, f in task._marked["end"]]
         self._rewards = [f for _, f in task._marked["reward"]]
@@ -356,7 +356,7 @@ class TaskEnv:
             task._motor_low = np.array([x.low for x in m])
             task._motor_half = np.array([(x.high - x.low) / 2 for x in m])
             task.sensors, task.commands = np.zeros(len(v)), np.zeros(len(m))
-            task._yars = Yars(task.robot_file(), window=window, build=task.build)
+            task._yars = Yars(task.robot_file(), window=window, build=task.build, **yars)
         try:
             task.prepare()
         except BaseException:
@@ -477,6 +477,6 @@ def describe(task_class: type[Task], settings: dict | None = None) -> TaskInfo:
     return _info(task_class(settings))
 
 
-def make_env(task_class: type[Task], settings: dict | None = None, window: bool = False) -> Env:
-    """The robot in its task. window: YARS shows itself."""
-    return TaskEnv(task_class(settings), window)
+def make_env(task_class: type[Task], settings: dict | None = None, window: bool = False, **yars) -> Env:
+    """The robot in its task. window: YARS shows itself. yars: more for its simulator, such as the size of the window."""
+    return TaskEnv(task_class(settings), window, **yars)

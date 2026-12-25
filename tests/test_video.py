@@ -1,0 +1,60 @@
+"""The video export, without YARS: the pictures come from elsewhere."""
+
+import shutil
+
+import numpy as np
+import pytest
+
+from polar.run.folder import Problem
+from polar.video import HEIGHT, LEGS, WIDTH, Drawing, Part, make, write
+
+
+@pytest.fixture
+def part(tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    rng, pictures = np.random.default_rng(1), []
+    for k in range(6):
+        image = QImage(120, 75, QImage.Format.Format_RGB32)
+        image.fill(QColor("#a09070"))
+        image.save(str(tmp_path / f"frame_{k:08d}.png"))
+        pictures.append(tmp_path / f"frame_{k:08d}.png")
+    ground = np.zeros((12, len(LEGS)), bool)
+    ground[:, 0] = True
+    return Part("walk", 20, pictures, [rng.normal(size=(12, n)) for n in (9, 5, 4)], [rng.normal(size=(9, 5)), rng.normal(size=(5, 4))], ["a", "b", "c", "d"], ground, np.arange(6) * 2, 0.02,
+                {"Slipping": 0.08, "Step length": 2.5}, "", np.arange(1, 41), np.linspace(-5, 90, 40), 0.9, False)
+
+
+def test_a_picture_shows_the_robot_and_which_feet_stand(part):
+    from PySide6.QtGui import QColor
+
+    from polar.window import theme
+
+    drawing = Drawing("Walk")
+    drawing.begin(part)
+    image = drawing.frame(5)
+    assert (image.width(), image.height()) == (WIDTH, HEIGHT)
+    assert image.pixelColor(600, 400) == QColor("#a09070")
+    assert image.pixelColor(1236, 922 + 11) == QColor(theme.SERIES[0])  # front left stands now
+    assert image.pixelColor(1236, 922 + 22 + 11) == QColor(theme.SURFACE)  # middle left does not
+    assert drawing.frame(5, fade=1.0).pixelColor(600, 400) == QColor(theme.BACKGROUND)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_the_file_has_all_pictures(part, tmp_path):
+    out = write([part, part], tmp_path / "walk.mp4", "Walk", 25, tell=lambda text: None)
+    said = __import__("subprocess").run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames,width,height", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
+    assert said.strip() == f"{WIDTH},{HEIGHT},12"
+
+
+def test_an_old_video_is_not_written_over(tmp_path, monkeypatch):
+    from polar.commands import Commands
+
+    monkeypatch.setattr("polar.video.Commands", lambda: Commands(tmp_path / "runs"))
+    Commands(tmp_path / "runs").new_run("pole", name="p")
+    (tmp_path / "old.mp4").write_bytes(b"old")
+    with pytest.raises(Problem, match="already there"):
+        make("p", ["0"], str(tmp_path / "old.mp4"))
+    assert (tmp_path / "old.mp4").read_bytes() == b"old"
+    with pytest.raises(Problem, match="Only robots in YARS"):
+        make("p", ["0"], str(tmp_path / "new.mp4"))
