@@ -1,6 +1,7 @@
 import json
 
 import time
+from pathlib import Path
 import numpy as np
 import pytest
 
@@ -215,3 +216,15 @@ def test_socket_is_private_and_says_what_is_wrong(c):
         c.do("dance")
     with pytest.raises(Problem, match="not called in the right way"):
         c.do("pause", {"when": "now"})
+
+
+def test_the_root_can_be_on_another_drive(tmp_path, monkeypatch):
+    from polar import commands
+
+    monkeypatch.setattr(commands, "SETTINGS", tmp_path / "settings.json")
+    assert commands.runs_folder() == Path.home() / "POLAR" / "runs"
+    (tmp_path / "settings.json").write_text(json.dumps({"root": str(tmp_path / "large")}))
+    assert commands.runs_folder() == tmp_path / "large" / "runs"
+    (tmp_path / "settings.json").write_text(json.dumps({"root": "/Volumes/not there/POLAR"}))
+    with pytest.raises(Problem, match="not connected"):
+        commands.runs_folder()

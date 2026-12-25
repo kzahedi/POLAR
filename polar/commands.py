@@ -32,9 +32,18 @@ SETTINGS = Path.home() / ".polar" / "settings.json"
 NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "log", "delete", "lend", "give_back")
 
 
+def root_folder() -> Path:
+    """Where POLAR keeps everything it makes: "root" in ~/.polar/settings.json, else ~/POLAR."""
+    root = Path(read_json(SETTINGS).get("root") or "~/POLAR").expanduser()
+    if root.parts[:2] == ("/", "Volumes") and len(root.parts) > 2 and not Path(*root.parts[:3]).exists():
+        raise Problem(f"The drive {root.parts[2]} is not connected, and POLAR keeps its runs there ({root})")
+    return root
+
+
 def runs_folder() -> Path:
-    """~/POLAR/runs, or "runs" in ~/.polar/settings.json."""
-    return Path(read_json(SETTINGS).get("runs") or "~/POLAR/runs").expanduser()
+    """"runs" in the root folder, or "runs" in ~/.polar/settings.json."""
+    own = read_json(SETTINGS).get("runs")
+    return Path(own).expanduser() if own else root_folder() / "runs"
 
 
 def _short(value: Any) -> Any:

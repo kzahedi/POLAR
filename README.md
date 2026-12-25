@@ -42,7 +42,7 @@ The same from the command line:
 .venv/bin/polar status first
 ```
 
-Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs.
+Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs. For another place, such as a large drive, add `"root": "/path/to/folder"` to `~/.polar/settings.json`; runs and videos are kept there. A run keeps everything it records until you delete it with `polar delete`.
 
 ## Svenja
 

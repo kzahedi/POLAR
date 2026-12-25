@@ -35,8 +35,8 @@ def test_a_picture_shows_the_robot_and_which_feet_stand(part):
     image = drawing.frame(5)
     assert (image.width(), image.height()) == (WIDTH, HEIGHT)
     assert image.pixelColor(600, 400) == QColor("#a09070")
-    assert image.pixelColor(1236, 922 + 11) == QColor(theme.SERIES[0])  # front left stands now
-    assert image.pixelColor(1236, 922 + 22 + 11) == QColor(theme.SURFACE)  # middle left does not
+    assert image.pixelColor(1846, 556 + 11) == QColor(theme.SERIES[0])  # front left stands now
+    assert image.pixelColor(1846, 556 + 22 + 11) == QColor(theme.SURFACE)  # middle left does not
     assert drawing.frame(5, fade=1.0).pixelColor(600, 400) == QColor(theme.BACKGROUND)
 
 
@@ -57,7 +57,9 @@ def test_an_old_video_is_not_written_over(tmp_path, monkeypatch):
         make("p", ["0"], str(tmp_path / "old.mp4"))
     assert (tmp_path / "old.mp4").read_bytes() == b"old"
     with pytest.raises(Problem, match="no view"):
-        make("p", ["0"], str(tmp_path / "new.mp4"), view="behind")
+        make("p", ["0"], str(tmp_path / "new.mp4"), views=["behind"])
+    with pytest.raises(Problem, match="or three"):
+        make("p", ["0"], str(tmp_path / "new.mp4"), views=["front", "side"])
     with pytest.raises(Problem, match="slow"):
         make("p", ["0"], str(tmp_path / "new.mp4"), slow=0)
     with pytest.raises(Problem, match="Only robots in YARS"):
@@ -72,3 +74,21 @@ def test_a_changed_weight_does_not_bend_the_curve():
     episodes = [{"update": 0, "teacher": True, "rewards": {"forward": 9.0, "rhythm": 9.0}}] + [{"update": u, "rewards": {"forward": 10.0 * u, "rhythm": 4.0}, "return": -1.0} for u in (1, 1, 2, 3)]
     updates, returns = curve(SimpleNamespace(episodes=episodes, config={"rewards": {"forward": 1.0, "rhythm": 0.5}}))
     assert updates.tolist() == [1, 2, 3] and returns.tolist() == [12.0, 22.0, 32.0]
+
+
+def test_two_small_pictures_are_below_the_large_one(part, tmp_path):
+    from dataclasses import replace
+
+    from PySide6.QtGui import QColor, QImage
+
+    small = []
+    for view, colour in (("side", "#3060a0"), ("top", "#a03060")):
+        image = QImage(60, 30, QImage.Format.Format_RGB32)
+        image.fill(QColor(colour))
+        image.save(str(tmp_path / f"{view}.png"))
+        small.append(replace(part, view=view, pictures=[tmp_path / f"{view}.png"] * 6))
+    part.small = tuple(small)
+    drawing = Drawing("Walk")
+    drawing.begin(part)
+    image = drawing.frame(3)
+    assert [image.pixelColor(x, y).name() for x, y in ((600, 400), (300, 880), (900, 880))] == ["#a09070", "#3060a0", "#a03060"]

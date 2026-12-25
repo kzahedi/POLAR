@@ -17,18 +17,21 @@ from typing import Callable
 
 import numpy as np
 
-from polar.commands import Commands
+from polar.commands import Commands, root_folder
 from polar.live import Loan, policy_file
 from polar.policy import Policy
 from polar.run.folder import Problem, read_json
 from polar.rundata import RunData
 
 WIDTH, HEIGHT = 1920, 1080
-VIEW = (1200, 750)  # the picture of YARS
+LEFT, TOP, GAP = 40, 116, 12
+LARGE, SMALL, ALONE = (1200, 620), (594, 300), (1200, 932)  # the pictures of YARS: with two small ones below, or alone
+RIGHT, RIGHT_END = 1292, 1852  # the column next to them
 LEGS = ("front left", "centre left", "rear left", "front right", "centre right", "rear right")
 FIRST = ("front left", "centre right", "rear left")  # these three stand together in a tripod gait
 PAST = 8.0  # seconds that the steps go back
 VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((4.0, 3.2, 0.7), (0.0, 0.0, 0.8))}  # front: as the robot file has it
+VIEW_NAMES = {"front": "from the front", "side": "from the side", "top": "from above", "low": "from low down"}
 STRONGEST = 260  # connections that are drawn for each layer
 
 
@@ -53,9 +56,12 @@ class Part:
     copied: bool
     caption: str = ""
     slow: float = 1.0  # so many times slower than it was
+    view: str = "front"
+    small: tuple[Part, ...] = ()  # the same walk from elsewhere
+    file: Path = Path()  # a copy of the policy, since "newest" may be another one a moment later
 
 
-def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", slow: float = 1.0, tell: Callable[[str], None] = print) -> Part:
+def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time."""
     from polar.task import load_task, make_env
 
@@ -70,11 +76,12 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     rate, physics = round(about["steps_per_second"]), json.loads(Path(task(config["task"].get("settings")).robot_file()).read_text())["yars"]["simulator"]["frequency"]
     every = max(round(physics / fps / slow), 1)  # physics of YARS from one picture to the next
     folder.mkdir(parents=True, exist_ok=True)
+    copy = Path(shutil.copy(file, folder / "policy.npz"))
     if new := {s.name: s.standard for s in task.settings if s.name not in config["task"].get("settings", {})}:
         tell(f"{run.name} is older than some settings of its task, these have their standard value: {new}")
     loan.take()
     try:
-        env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{VIEW[0]}x{VIEW[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
+        env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
         feet = [next((i for i, n in enumerate(names) if n.startswith("contact") and leg in n), -1) for leg in LEGS]
@@ -104,7 +111,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     steps = before[-1]["steps"] if before else 0
     return Part(run.name, policy.version, [p for p, u in zip(pictures, use) if u], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of[use], 1 / rate, measures, ended,
-                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every)
+                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every, view=view, file=copy)
 
 
 def curve(data: RunData) -> tuple[np.ndarray, np.ndarray]:
@@ -130,7 +137,7 @@ class Drawing:
         from polar.window.view_network import placed
 
         self.part = part
-        x0, y0, w, h = 1292, 176, 560, 440
+        x0, y0, w, h = RIGHT, 128, RIGHT_END - RIGHT, 300
         sizes = [part.weights[0].shape[0]] + [a.shape[1] for a in part.weights]
         orders = [np.arange(sizes[0]), *placed(part.weights, np.arange(sizes[0], dtype=float)), np.arange(sizes[-1])]
         self.places = []
@@ -157,9 +164,17 @@ class Drawing:
         p = QPainter(image)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self._words(p, theme)
-        p.drawImage(QRectF(40, 120, *VIEW), QImage(str(part.pictures[number])))
+        places = [(LEFT, TOP, *(LARGE if part.small else ALONE))] + [(LEFT + k * (SMALL[0] + GAP), TOP + LARGE[1] + GAP, *SMALL) for k in range(len(part.small))]
+        for one, (x, y, w, h) in zip((part, *part.small), places):
+            p.drawImage(QRectF(x, y, w, h), QImage(str(one.pictures[number])))
+            if part.small:
+                p.fillRect(QRectF(x, y + h - 34, self._width(VIEW_NAMES[one.view], 18) + 24, 34), theme.tint(theme.BACKGROUND, 0.75))
+                self._text(p, x + 12, y + h - 11, VIEW_NAMES[one.view], 18, theme.TEXT)
         if part.slow < 0.99 or part.slow > 1.01:
-            self._text(p, 1222, 852, f"{part.slow:g} times slower", 24, "#101418", right=True, bold=True)
+            end = TOP + (LARGE if part.small else ALONE)[1]
+            text, wide = f"{part.slow:g} times slower", self._width(f"{part.slow:g} times slower", 18)
+            p.fillRect(QRectF(LEFT + LARGE[0] - wide - 24, end - 34, wide + 24, 34), theme.tint(theme.BACKGROUND, 0.75))
+            self._text(p, LEFT + LARGE[0] - 12, end - 11, text, 18, theme.TEXT, right=True)
         self._steps(p, theme, step)
         self._network(p, theme, step)
         self._curve(p, theme)
@@ -167,6 +182,13 @@ class Drawing:
             p.fillRect(QRectF(0, 0, WIDTH, HEIGHT), theme.tint(theme.BACKGROUND, fade))
         p.end()
         return image
+
+    def _width(self, text: str, size: int) -> float:
+        from PySide6.QtGui import QFont, QFontMetricsF
+
+        font = QFont(self.app.font())
+        font.setPixelSize(size)
+        return QFontMetricsF(font).horizontalAdvance(text)
 
     def _text(self, p, x: float, y: float, text: str, size: int, colour: str, right: bool = False, bold: bool = False, middle: bool = False) -> float:
         """Writes on the line y and gives back the width."""
@@ -203,17 +225,16 @@ class Drawing:
         from PySide6.QtCore import QLineF, QRectF, Qt
         from PySide6.QtGui import QColor, QPen
 
-        part, left, right, top, row = self.part, 190, 1240, 922, 22
-        self._text(p, 40, 908, "On the ground", 24, theme.TEXT, bold=True)
-        x = 1240 - self._text(p, 1240, 906, "the other three", 18, theme.MUTED, right=True)
-        p.fillRect(QRectF(x - 24, 892, 16, 14), QColor(theme.SERIES[1]))
-        x -= 48
-        x -= self._text(p, x, 906, "three legs that stand together", 18, theme.MUTED, right=True)
-        p.fillRect(QRectF(x - 24, 892, 16, 14), QColor(theme.SERIES[0]))
+        part, left, right, top, row = self.part, RIGHT + 116, RIGHT_END, 556, 22
+        self._text(p, RIGHT, 512, "On the ground", 24, theme.TEXT, bold=True)
+        x = left
+        for k, words in enumerate(("three legs that stand together", "the other three")):
+            p.fillRect(QRectF(x, 526, 16, 14), QColor(theme.SERIES[k]))
+            x += 24 + self._text(p, x + 24, 540, words, 17, theme.MUTED) + 22
         scale = (right - left) / PAST
         for k, leg in enumerate(LEGS):
             y = top + k * row
-            self._text(p, 40, y + 16, leg.replace("centre", "middle").replace("rear", "hind"), 17, theme.MUTED)
+            self._text(p, RIGHT, y + 16, leg.replace("centre", "middle").replace("rear", "hind"), 17, theme.MUTED)
             p.fillRect(QRectF(left, y + 2, right - left, row - 4), QColor(theme.SURFACE))
             on = np.concatenate([[0], part.ground[max(0, step + 1 - int(PAST / part.dt)): step + 1, k].astype(int), [0]])
             begin, n = max(0, step + 1 - int(PAST / part.dt)), len(on) - 2
@@ -229,8 +250,8 @@ class Drawing:
         from PySide6.QtGui import QColor, QPen
 
         part = self.part
-        self._text(p, 1292, 76, "The neural network", 24, theme.TEXT, bold=True)
-        self._text(p, 1292, 104, "brighter means more active", 18, theme.MUTED)
+        self._text(p, RIGHT, 58, "The neural network", 24, theme.TEXT, bold=True)
+        self._text(p, RIGHT, 88, "brighter means more active", 18, theme.MUTED)
         accent, dark = np.array(QColor(theme.ACCENT).getRgb()[:3]), np.array(QColor(theme.LINE).getRgb()[:3])
         level = [np.clip(np.abs(a[step]) / s, 0, 1) for a, s in zip(part.layers, self.scale)]
         for k, (i, j, strength) in enumerate(self.lines):
@@ -241,21 +262,21 @@ class Drawing:
                     p.drawLine(QLineF(xa, ya[a], xb, yb[b]))
         p.setPen(Qt.PenStyle.NoPen)
         for (x, ys), values in zip(self.places, level):
-            size = min(440 / len(ys) * 0.42, 6.5)
+            size = min(300 / len(ys) * 0.42, 5)
             for y, v in zip(ys, values):
                 p.setBrush(QColor(*(int(c) for c in dark + (accent - dark) * float(v))))
                 p.drawEllipse(QPointF(x, y), size, size)
         inner = " and ".join(str(len(ys)) for _, ys in self.places[1:-1])
-        self._text(p, 1280, 648, f"{len(self.places[0][1])} senses", 18, theme.MUTED)
-        self._text(p, 1572, 648, f"{inner} neurons", 18, theme.MUTED, middle=True)
-        self._text(p, 1864, 648, f"{len(part.outputs)} joints", 18, theme.MUTED, right=True)
+        self._text(p, 1280, 456, f"{len(self.places[0][1])} senses", 18, theme.MUTED)
+        self._text(p, 1572, 456, f"{inner} neurons", 18, theme.MUTED, middle=True)
+        self._text(p, 1864, 456, f"{len(part.outputs)} joints", 18, theme.MUTED, right=True)
 
     def _curve(self, p, theme) -> None:
         from PySide6.QtCore import QLineF, QPointF, Qt
         from PySide6.QtGui import QColor, QPen, QPolygonF
 
-        part, left, right, top, bottom = self.part, 1292, 1852, 728, 868
-        self._text(p, left, 704, "Reward while learning", 24, theme.TEXT, bold=True)
+        part, left, right, top, bottom = self.part, RIGHT, RIGHT_END, 778, 888
+        self._text(p, left, 752, "Reward while learning", 24, theme.TEXT, bold=True)
         if len(part.updates) > 1:
             low, high = min(float(part.returns.min()), 0.0), float(part.returns.max())
             at = lambda u, r: QPointF(left + (right - left) * u / part.updates[-1], bottom - (bottom - top) * (r - low) / max(high - low, 1e-9))
@@ -269,13 +290,13 @@ class Drawing:
             p.setPen(QPen(QColor(theme.BACKGROUND), 3))
             p.setBrush(QColor(theme.TEXT))
             p.drawEllipse(at(part.updates[k], part.returns[k]), 9, 9)
-            self._text(p, left, 894, "start", 17, theme.MUTED)
-            self._text(p, right, 894, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
+            self._text(p, left, 914, "start", 17, theme.MUTED)
+            self._text(p, right, 914, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
         for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
             if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping"):  # a short clip has too few whole steps
                 v = part.measures[name]
-                self._text(p, x, 982, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
-                self._text(p, x, 1014, text, 18, theme.MUTED)
+                self._text(p, x, 1000, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
+                self._text(p, x, 1032, text, 18, theme.MUTED)
 
 
 def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[str], None] = print) -> Path:
@@ -305,23 +326,35 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
     return out
 
 
-def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", view: str = "front", slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
+def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
     """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps"."""
-    if view not in VIEWS:
-        raise Problem(f'There is no view "{view}"; there are: {", ".join(VIEWS)}')
+    if unknown := [v for v in views if v not in VIEWS]:
+        raise Problem(f'There is no view "{unknown[0]}"; there are: {", ".join(VIEWS)}')
+    if len(views) not in (1, 3):
+        raise Problem("Give one view, or three: a large one and two small ones")
     if not 0.25 <= slow <= 8:
         raise Problem('"slow" must be from 0.25 to 8')
     commands, parts = Commands(), []
     folder = commands.path(run)
-    target = Path(out).expanduser().resolve() if out else folder / "videos" / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
+    target = Path(out).expanduser().resolve() if out else root_folder() / "videos" / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
     if target.exists():
         raise Problem(f"{target} is already there. Give another name; POLAR does not write over it")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="polar-video-") as space:
+    with tempfile.TemporaryDirectory(prefix=".pictures-", dir=target.parent) as space:
         for k, which in enumerate(policies):
             which, _, caption = which.partition("=")
             other, _, number = which.rpartition(":")
-            parts.append(film(commands.path(other) if other else folder, number, seconds, fps, Path(space) / str(k), view=view, slow=slow, tell=tell))
+            source, walks = commands.path(other) if other else folder, []
+            for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
+                size = ALONE if len(views) == 1 else SMALL if v else LARGE
+                walks.append(film(source, number if not walks else str(walks[0].file), seconds, fps, Path(space) / f"{k}-{v}", view=view, size=size, slow=slow, tell=tell if not v else lambda text: None))
+            if any(not np.array_equal(w.ground, walks[0].ground) for w in walks):
+                raise Problem("The walk was not the same from each view. Try again, or with one view")
+            shortest = min(len(w.pictures) for w in walks)
+            for w in walks:  # all end with the same step
+                w.pictures, w.step_of = w.pictures[-shortest:], w.step_of[-shortest:]
+            walks[0].small = tuple(walks[1:])
+            parts.append(walks[0])
             parts[-1].caption = caption
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
         return write(parts, target, title or f"{folder.name} learns to walk", fps, tell)
