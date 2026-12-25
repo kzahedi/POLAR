@@ -431,7 +431,7 @@ class PPO(Method):
             self._ties[0]()
             off = max(float(np.abs(a - b).max()) for (w, c), (v, d) in zip(numbers(self.actor), policy.layers()) for a, b in ((w, v), (c, d)))
             put_numbers(self.actor, now)
-            if off > 1e-3 * max(float(m.weight.abs().max()) for m in put):
+            if off > 1e-3 * max(float(m.weight.detach().abs().max()) for m in put):
                 return 'Left and right are different in this policy, so "symmetric" has to be off.'
         return ""
 

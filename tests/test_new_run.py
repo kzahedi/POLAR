@@ -143,6 +143,11 @@ def test_the_queue_is_seen_and_taken_back(app, window, c):
     line = lambda: " ".join(x.text() for x in window.waiting.findChildren(type(window.none)))
     wait(app, lambda: window.waiting.isVisible() and "<b>b</b> begins after e" in line())
     assert "b waits until it has gone on and finished" in line()
+    c.new_run("pole", name="f", until=1_000, after="b")
+    wait(app, lambda: "<b>f</b> begins after b" in line())
+    assert "f waits until" not in line()  # b only waits for its turn
+    c.start_after("f", "")
+    wait(app, lambda: "<b>f</b>" not in line())
     next(b for b in window.waiting.findChildren(QPushButton) if b.text() == "Take back").click()
     wait(app, lambda: not c.queue()["queue"])
     wait(app, lambda: "begins after" not in line())

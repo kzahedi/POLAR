@@ -20,6 +20,9 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Tests without exploration:** a run tests its policy by itself every so many updates, always from the same starts, and shows the results as a second curve. The best policy is chosen by these tests.
 - **Levelled off:** POLAR says when the return has stopped growing. If you like, the run ends then.
 - **Several random starts:** the same run several times with other random numbers, one after the other, to see what was luck.
+- **A run like another one:** takes over all its settings, and you change what shall be different. POLAR lists the differences, and the run remembers which one it is like.
+- **A learned policy to begin with:** a new run can go on from the best, the last or any kept policy of another run, also with other rewards.
+- **A queue:** a run can wait until another one has finished.
 - **MCP:** Claude and other assistants can use everything the window can.
 
 ![The Policy tab: one neuron of the critic with everything it listens to](doc/pictures/policy.png)
@@ -44,6 +47,16 @@ The same from the command line:
 .venv/bin/polar new pole --name first --until 200000 --start
 .venv/bin/polar status first
 ```
+
+A run with the same settings, and after it one that begins with the best policy of the first:
+
+```sh
+.venv/bin/polar new --like first --name second --start
+.venv/bin/polar new --from first --name third pole --after second
+.venv/bin/polar queue
+```
+
+If the run that others wait for is stopped or has a problem, they wait until it has gone on and finished. `polar after third` takes a run out of the queue.
 
 Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs. For another place, such as a large drive, add `"root": "/path/to/folder"` to `~/.polar/settings.json`; runs and videos are kept there. A run keeps everything it records until you delete it with `polar delete`.
 

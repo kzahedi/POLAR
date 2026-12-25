@@ -56,6 +56,7 @@ class Waiting(QWidget):
         if links:
             head = text("Queue", "strong", tip="One after the other, so together they never use more simulators than one of them")
             self.lines.addWidget(head)
+        waiting = {q["run"] for q in links}
         for q in links[:MOST]:
             line = text(f"<b>{q['run']}</b> begins after {q['after']}", "small", wrap=True, tip=WAITS.format(first=q["after"]))
             back = button("Take back", "quiet", lambda r=q["run"]: self._do(r, ""), f"{q['run']} does not begin by itself any more. The run stays")
@@ -63,7 +64,7 @@ class Waiting(QWidget):
             one = row(line, back, gap=4)
             one.setStretch(0, 1)
             self.lines.addLayout(one)
-            if q["state"] in ("stopped", "problem"):
+            if q["state"] in ("stopped", "problem") and q["after"] not in waiting:  # one that waits itself is not late
                 says = text(f"{q['after']} {'has a problem' if q['state'] == 'problem' else 'is not working'}. {q['run']} waits until it has gone on and finished.", "small", wrap=True)
                 dress(says, "small", theme.WARN)
                 self.lines.addWidget(says)
