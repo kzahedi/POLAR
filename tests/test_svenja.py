@@ -144,3 +144,18 @@ def test_her_joints_can_be_made_faster():
     task({"joint_speed": 1.2}).build(robot)
     assert before.count('"velocity_max": 0.5') == 24 == json.dumps(robot).count('"velocity_max": 1.2')
     assert "1.2" not in (HERE / "svenja.json").read_text().split('"velocity_max": ')[1][:4]
+
+
+def test_a_late_foot_earns_more_the_lower_it_is():
+    task = load_task("svenja")({})
+    task.gait, task.pace, task.turn = walk(), 0.5, lambda seconds: 0.7  # group 0 stands, group 1 is in the air
+    g = task.gait
+    g.since = [-1.0] * 6
+    g.down = [i in TRIPODS[0] for i in range(6)]
+    g.bottom = np.array([0.0 if d else 0.2 for d in g.down])
+    assert task.tripod_rhythm() == pytest.approx(1)
+    earned = []
+    for height in (0.4, 0.2, 0.1, 0.02, 0.005):
+        g.down[0], g.bottom[0] = False, height
+        earned.append(task.tripod_rhythm())
+    assert earned == sorted(earned) and earned[0] == pytest.approx(2 / 3) and earned[-1] < 0.85

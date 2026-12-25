@@ -160,8 +160,15 @@ class Svenja(Task):
         """How well the feet stand and swing in two groups of three, in time with her clock. Counts only as far as she walks."""
         # Standing still or stamping on the spot brings nothing. Holding one leg up all the time loses its share,
         # and feet that tremble count as neither standing nor swinging.
-        p = self.turn(self.rhythm)
-        right = sum(self.gait.steady(i) == (-1 if self._swings(p + 0.5 * k) else 1) for i, k in enumerate(GROUP)) / 6
+        # A foot that should stand but is still in the air gets up to half, the more the lower it is: else she cannot
+        # find out that it is on the right way before it touches the ground.
+        p, g, right = self.turn(self.rhythm), self.gait, 0.0
+        for i, k in enumerate(GROUP):
+            if g.steady(i) == (-1 if (swings := self._swings(p + 0.5 * k)) else 1):
+                right += 1
+            elif not swings and not g.down[i]:
+                right += 0.5 * min(1.0, max(0.0, 1 - g.bottom[i] / 0.3))
+        right /= 6
         return max(0.0, 2 * right - 1) * min(1.0, max(0.0, self.pace / 0.3))
 
     @staticmethod
