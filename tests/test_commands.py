@@ -186,6 +186,7 @@ def test_a_new_reward_term_in_the_task_file(c, tmp_path):
         pytest.fail("never stopped in the middle of an update")
     i = TASK.index("    @reward")
     file.write_text(TASK[:i] + "    @reward(0.5)\n    def extra(self):\n        return 1.0\n\n" + TASK[i:])
+    (c.folder / "f" / "task.py").write_text(file.read_text())  # as after a crash: the new file is known, the saved state is still an old one
     c.start("f")
     now = c.status("f")["update"]
     s = wait_for(lambda: (s := c.status("f"))["update"] >= now + 2 and s)

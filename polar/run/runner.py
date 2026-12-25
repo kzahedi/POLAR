@@ -180,7 +180,7 @@ class Runner:
         import torch
 
         began = time.monotonic()
-        value = {"method": self.method.state(), "update": self.update, "steps": self.steps, "episodes": self.episodes, "next_piece": self.next_piece, "copied": self.copied, "copied_steps": self.copied_steps, "pieces": self.pieces, "fresh": self.fresh, "best": self.best, "lines": self.lines, "settings": self.config["method"]["settings"]}
+        value = {"method": self.method.state(), "update": self.update, "steps": self.steps, "episodes": self.episodes, "next_piece": self.next_piece, "copied": self.copied, "copied_steps": self.copied_steps, "pieces": self.pieces, "fresh": self.fresh, "best": self.best, "reward_names": self.names, "lines": self.lines, "settings": self.config["method"]["settings"]}
 
         def write(new: Path) -> None:
             with open(new, "wb") as f:
@@ -205,12 +205,12 @@ class Runner:
 
             s = torch.load(path, weights_only=False, map_location="cpu")
             self.method.load(s.pop("method"))
-            lines, settings = s.pop("lines"), s.pop("settings")
+            lines, settings, names = s.pop("lines"), s.pop("settings"), s.pop("reward_names", self.names)
             # what was changed while it stood still, since a method may have moved such a value itself
             self.method.change({n: v for n, v in self.config["method"]["settings"].items() if settings.get(n) != v})
             for name, value in s.items():
                 setattr(self, name, value)
-            if self.new_task_file:
+            if self.new_task_file or names != self.names:
                 self.best = Best()  # the same reward may mean something else now
                 self.pieces, self.fresh = {}, []  # and there may be other rewards than when these steps were taken
         # what came after the last saved state is learned again, so it must not be there twice
