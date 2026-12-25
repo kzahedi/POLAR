@@ -28,7 +28,7 @@ from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
-NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
+NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "check", "delete", "lend", "give_back")
 
 
 def root_folder() -> Path:
@@ -249,6 +249,20 @@ class Commands:
         folder, last = self.path(run), max(1, int(last))
         text = (folder / "runner.log").read_text(errors="replace") if (folder / "runner.log").exists() else ""
         return {"run": folder.name, "changes": rundata.RunData(folder).changes[-last:], "messages": text.splitlines()[-last:]}
+
+    def check(self, run: str = "", task: str = "", task_settings: dict | None = None) -> dict:
+        """What is suspicious about the robot of a run, and whether its parts went through each other in the recordings. With `task`: about its robot before there is a run; that can also be a robot file."""
+        from polar import check
+
+        folder = None if task else self.path(run)
+        try:
+            if task.endswith(".json"):
+                return _short(check.of_robot(Path(task).expanduser().resolve()))
+            given = {"file": task, "settings": task_settings} if task else read_json(folder / "config.json")["task"]
+            found = check.of_task(self._task(given["file"], given["settings"])[0], given["settings"], folder)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            raise Problem(f"The robot cannot be checked: {type(e).__name__}: {e}") from e
+        return _short(plain(({"run": folder.name} if folder else {}) | found))
 
     # -- doing
 

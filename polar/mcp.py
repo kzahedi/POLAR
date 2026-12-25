@@ -102,6 +102,8 @@ TOOLS = {
     "random_starts": _tool("random_starts", "Compares runs that were made together with several random starts: mean, lowest and highest of their tests.", {
         "run": RUN | {"description": "Any one of them."}, "names": {"type": "array", "items": TEXT, "description": "As for tests."}}),
     "log": _tool("log", "What was changed when, by whom and why, and the messages of the run.", {"run": RUN, "last": WHOLE}),
+    "check": _tool("check", "What is suspicious about a robot, in plain words with what to do: parts that pass through each other, joints that are too weak, feet without friction and more. For a run also whether parts went into each other in its last recordings. Use it before a new run learns, and if a movement looks impossible.", {
+        "run": RUN, "task": TEXT | {"description": "Instead of a run: a built-in task, a task file, or a robot file of YARS (.json)."}, "task_settings": _object("Settings of the task, if they differ from the standard")}),
     "delete": _tool("delete", "Deletes data of a run for good. POLAR never deletes anything by itself. Only use it if the person asked for exactly this.", {
         "what": TEXT | {"enum": ["recordings", "policies", "set aside"], "description": "recordings: recorded episodes. policies: the numbered ones; last and best stay. set aside: what was learned after the last saved state before a crash."},
         "run": RUN, "keep": WHOLE | {"description": "So many recordings or policies stay: the newest and some of the whole time before. 0 if not given."}, "why": WHY}, ("what", "run", "why"), reads=False, destroys=True),

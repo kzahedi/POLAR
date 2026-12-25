@@ -23,6 +23,9 @@ def main(arguments: list[str] | None = None) -> int:
     status.add_argument("run", nargs="?", default="", help="name of a run")
     for name, text in (("start", "start a run, or go on with it, in the background"), ("pause", "pause a run"), ("continue", "go on after a pause"), ("stop", "save a run and end its simulators")):
         commands.add_parser(name, help=text, description=text.capitalize() + ".").add_argument("run", nargs="?", default="", help="name of a run (the one that is working, or else the newest)")
+    check = commands.add_parser("check", help="say what is suspicious about a robot", description="Looks at the robot of a run or a task, for example whether its parts can pass through each other or joints are too weak.")
+    check.add_argument("run", nargs="?", default="", help="name of a run (the one that is working, or else the newest)")
+    check.add_argument("--task", default="", help='instead of a run: a task such as "svenja", a task file, or a robot file of YARS')
     delete = commands.add_parser("delete", help="delete recordings or policies of a run", description="Deletes data of a run for good. POLAR never does that by itself.")
     delete.add_argument("run", help="name of the run")
     delete.add_argument("what", choices=("recordings", "policies", "set aside"), help='"set aside" is what was learned after the last saved state before a crash')
@@ -70,12 +73,33 @@ def main(arguments: list[str] | None = None) -> int:
             _show_all(found)
         elif command in ("new", "start"):
             print(f'{found["run"]}: {found["state"]}. {found["message"]}\n{found["folder"]}')
+            if command == "new":
+                _warn(found["run"])
+        elif command == "check":
+            from polar.check import as_text
+
+            print(as_text(found))
         else:
             print(json.dumps(found, indent=1, ensure_ascii=False))
     except Problem as e:
         print(e, file=sys.stderr)
         return 1
     return 0
+
+
+def _warn(run: str) -> None:
+    """What is suspicious about the robot of a new run. The run is made in any case."""
+    from polar.check import as_text
+    from polar.commands import Commands
+    from polar.run.folder import Problem
+
+    try:
+        found = Commands().check(run)
+    except Problem as e:
+        print(f"\n{e}")
+        return
+    if found["findings"]:
+        print("\n" + as_text(found))
 
 
 def _show_all(found: dict) -> None:
