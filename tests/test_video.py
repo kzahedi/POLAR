@@ -125,3 +125,32 @@ def test_each_picture_is_shown_at_its_own_time():
     assert all_of_them[:3].tolist() == [7, 15, 23] and step[:3].tolist() == [1, 3, 5] and missing < 0.03
     with pytest.raises(Problem, match="no pictures"):
         in_time([0] * 50, 4, 8)
+
+
+def test_the_terminal_command_films_each_part_from_all_views(part, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from polar import video
+    from polar.commands import Commands
+
+    commands, filmed, drawn = Commands(tmp_path / "runs"), [], []
+    for name in ("a", "b"):
+        commands.new_run("pole", name=name)
+        (tmp_path / "runs" / name / "task.json").write_text('{"uses_yars": true}')
+        (tmp_path / "runs" / name / "policies" / "00000020.npz").touch()
+    monkeypatch.setattr(video, "Commands", lambda: commands)
+    monkeypatch.setattr(video, "find_yars", lambda: Path("yars"))
+    monkeypatch.setattr(video.shutil, "which", lambda name: name)
+
+    def film(run, which, seconds, fps, folder, view, **more):
+        filmed.append((run.name, view))
+        return replace(part, run=run.name, view=view, pictures=part.pictures[len(filmed) % 2 :], step_of=part.step_of[len(filmed) % 2 :])
+
+    monkeypatch.setattr(video, "film", film)
+    monkeypatch.setattr(video, "write", lambda parts, out, title, *more: drawn.append((parts, title)) or out)
+    said = []
+    assert make("a", ["20==It walks", "b:20=Another"], tell=said.append) == tmp_path / "videos" / "a 20-b 20.mp4"
+    assert filmed == [(run, view) for run in ("a", "b") for view in ("front", "side", "top")]
+    (first, second), title = drawn[0]
+    assert (first.caption, first.explained, second.caption, title) == ("", "It walks", "Another", "a learns to walk")
+    assert {len(p.pictures) for p in (first, *first.small)} == {5} and len(said) == 2
