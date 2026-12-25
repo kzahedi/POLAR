@@ -53,7 +53,7 @@ class Part:
     caption: str = ""
 
 
-def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100) -> Part:
+def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, tell: Callable[[str], None] = print) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time."""
     from polar.task import load_task, make_env
 
@@ -68,6 +68,8 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     rate, physics = round(about["steps_per_second"]), json.loads(Path(task(config["task"].get("settings")).robot_file()).read_text())["yars"]["simulator"]["frequency"]
     every = max(round(physics / fps), 1)  # physics of YARS from one picture to the next
     folder.mkdir(parents=True, exist_ok=True)
+    if new := {s.name: s.standard for s in task.settings if s.name not in config["task"].get("settings", {})}:
+        tell(f"{run.name} is older than some settings of its task, these have their standard value: {new}")
     loan.take()
     try:
         env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{VIEW[0]}x{VIEW[1]}+60+60", film=folder, film_every=every)
@@ -96,11 +98,20 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     use = (step_of >= 0) & (np.arange(len(pictures)) < len(pictures) - 1)
     data = RunData(run)
     before = [line for line in data.metrics if line["update"] <= max(policy.version, 0)]
-    whole = [line for line in data.metrics if line["update"] > 0 and line["values"].get("return") is not None]
+    updates, returns = curve(data)
     steps = before[-1]["steps"] if before else 0
     return Part(run.name, policy.version, [p for p, u in zip(pictures, use) if u], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of[use], 1 / rate, measures, ended,
-                np.array([line["update"] for line in whole]), np.array([line["values"]["return"] for line in whole]), steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False))
+                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False))
+
+
+def curve(data: RunData) -> tuple[np.ndarray, np.ndarray]:
+    """The return for each update, all with the present weights. Otherwise a changed weight would look like something learned or lost."""
+    found: dict[int, list[float]] = {}
+    for e in data.episodes:
+        if not e.get("teacher"):
+            found.setdefault(e["update"], []).append(sum(data.config["rewards"].get(n, 0.0) * v for n, v in e["rewards"].items()))
+    return np.array(sorted(found)), np.array([np.mean(found[u]) for u in sorted(found)])
 
 
 class Drawing:
@@ -257,7 +268,7 @@ class Drawing:
             self._text(p, left, 894, "start", 17, theme.MUTED)
             self._text(p, right, 894, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
         for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
-            if name in part.measures:
+            if name in part.measures and (part.measures[name] > 0 or name == "Slipping"):  # a short clip has no whole step yet
                 v = part.measures[name]
                 self._text(p, x, 982, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
                 self._text(p, x, 1014, text, 18, theme.MUTED)
@@ -276,7 +287,8 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
             n, soft = len(part.pictures), max(round(fps * 0.4), 1)
             for i in range(n):
                 fade = max(1 - i / soft, 1 - (n - 1 - i) / soft, 0.0)
-                process.stdin.write(bytes(drawing.frame(i, fade).constBits()))
+                image = drawing.frame(i, fade)  # needs a name, or its memory is gone before it is written
+                process.stdin.write(bytes(image.constBits()))
             tell(f"Drawn: {part.run}, update {part.version}, {n / fps:.1f} s")
         process.stdin.close()
         if process.wait():
@@ -301,7 +313,7 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
         for k, which in enumerate(policies):
             which, _, caption = which.partition("=")
             other, _, number = which.rpartition(":")
-            parts.append(film(commands.path(other) if other else folder, number, seconds, fps, Path(space) / str(k)))
+            parts.append(film(commands.path(other) if other else folder, number, seconds, fps, Path(space) / str(k), tell=tell))
             parts[-1].caption = caption
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
         return write(parts, target, title or f"{folder.name} learns to walk", fps, tell)

@@ -213,3 +213,9 @@ def test_only_high_feet_cost():
         task.gait.bottom = np.full(6, height)
         paid.append(task.high_feet())
     assert paid == pytest.approx([0, 0, 0.5, 1, 1])
+
+
+def test_runs_from_before_damping_keep_their_joints():
+    """Their settings do not name it, so its standard value must leave everything as it was."""
+    standard = {s.name: s.standard for s in load_task("svenja").settings}
+    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle"

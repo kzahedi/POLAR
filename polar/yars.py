@@ -173,6 +173,8 @@ class Yars:
             whole = json.loads(robot.read_text())
             first = whole["yars"]["robots"][0]
             build(first.get("robot", first))
+            if film:
+                whole["yars"].get("screens", {}).get("screen", {}).pop("osd", None)  # no clock in the picture
             file.write_text(json.dumps(_resolve(whole, robot.parent)))
             home = path.parent.parent if path.parent.name == "bin" else path.parent
             command = [str(path), "--xml", str(file)]

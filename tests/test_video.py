@@ -58,3 +58,13 @@ def test_an_old_video_is_not_written_over(tmp_path, monkeypatch):
     assert (tmp_path / "old.mp4").read_bytes() == b"old"
     with pytest.raises(Problem, match="Only robots in YARS"):
         make("p", ["0"], str(tmp_path / "new.mp4"))
+
+
+def test_a_changed_weight_does_not_bend_the_curve():
+    from types import SimpleNamespace
+
+    from polar.video import curve
+
+    episodes = [{"update": 0, "teacher": True, "rewards": {"forward": 9.0, "rhythm": 9.0}}] + [{"update": u, "rewards": {"forward": 10.0 * u, "rhythm": 4.0}, "return": -1.0} for u in (1, 1, 2, 3)]
+    updates, returns = curve(SimpleNamespace(episodes=episodes, config={"rewards": {"forward": 1.0, "rhythm": 0.5}}))
+    assert updates.tolist() == [1, 2, 3] and returns.tolist() == [12.0, 22.0, 32.0]
