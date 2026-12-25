@@ -205,6 +205,29 @@ def test_a_late_foot_earns_more_the_lower_it_is():
     assert earned == sorted(earned) and earned[0] == pytest.approx(2 / 3) and earned[-1] < 0.85
 
 
+def test_legs_can_land_one_after_the_other_like_those_of_an_ant():
+    from polar.tasks.svenja.task import GROUP, SWINGS
+
+    rate, period, windows = 50, 4.4, SWINGS["one after the other"]
+    in_air = lambda t, i: windows[i // 2][0] < (t / period + 0.5 * GROUP[i]) % 1 < windows[i // 2][1]
+    g, places = Gait(HERE / "meshes", rate), np.zeros((6, 3))
+    sole = -np.array([s[:, 2].min() for s in g.shapes])
+    earned = {kind: [] for kind in SWINGS}
+    tasks = {kind: load_task("svenja")({"landing": kind}) for kind in SWINGS}
+    for n in range(20 * rate + 1):
+        t = n / rate
+        contact = [not in_air(t, i) for i in range(6)]
+        places[:, 2] = sole + np.where(contact, 0, 0.15)
+        g.begin(0.0, contact, places, np.zeros((6, 3))) if n == 0 else g.step(0.5 * t, contact, places, np.zeros((6, 3)))
+        for kind, task in tasks.items():
+            task.gait, task.pace, task.turn = g, 0.5, lambda seconds: t / seconds
+            earned[kind].append(task.tripod_rhythm())
+    assert 0.7 < g.tripod() < 0.85 and g.ground() == pytest.approx(0.61, abs=0.02)  # as in real ants
+    assert np.mean(earned["one after the other"][rate:]) > np.mean(earned["together"][rate:]) + 0.03
+    lifts, lands = zip(*windows)
+    assert lands[1] < lands[2] < lands[0] and lifts[1] == max(lifts)
+
+
 def test_only_high_feet_cost():
     task = load_task("svenja")({})
     task.gait = walk()
@@ -218,4 +241,4 @@ def test_only_high_feet_cost():
 def test_runs_from_before_damping_keep_their_joints():
     """Their settings do not name it, so its standard value must leave everything as it was."""
     standard = {s.name: s.standard for s in load_task("svenja").settings}
-    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle"
+    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle" and standard["landing"] == "together"

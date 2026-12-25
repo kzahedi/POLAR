@@ -10,6 +10,14 @@ from polar.task import Clock, Command, Rate, Task, end, measure, observation, re
 from polar.tasks.svenja.gait import FEET, TRIPODS, Gait
 
 PAIRS = ("front", "centre", "rear")
+# When a leg shall be in the air, as shares of its round: front, centre, rear
+SWINGS = {
+    "together": ((0.05, 0.45),) * 3,
+    # Real desert ants: the middle leg of a tripod lands first and lifts last, then comes the hind leg, right after it the
+    # front leg. In a slow walk they stand 0.59 (front), 0.66 (middle) and 0.57 (hind) of the time, and all three swing
+    # together for 0.7 to 0.85 of the time in which any of them does. Wahl, Pfeffer and Wittlinger 2015.
+    "one after the other": ((0.05, 0.46), (0.08, 0.42), (0.02, 0.45)),
+}
 GROUP = tuple(0 if i in TRIPODS[0] else 1 for i in range(6))  # to which tripod each foot belongs
 
 
@@ -31,6 +39,7 @@ class Svenja(Task):
         Setting("damping", "number", 0.0, "Only for torque, and 1 is a good value: like a muscle, a joint holds the harder, the faster the load moves it, and pulls the weaker, the faster it turns itself. At 1 the full command turns a free joint at the joint speed. Without it (0) the joints rattle under her weight", 0, 5, live=False),
         Setting("strength", "number", 1.0, "How strong her muscles are, compared with the robot file", 0.05, 5, live=False),
         Setting("gait_kind", "choice", "simple", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
+        Setting("landing", "choice", "together", "What the reward for the tripod asks of the three legs that swing at the same time. together: they land in the same moment. one after the other: as in real ants, the middle leg lands first and lifts last, and it stands longest", choices=tuple(SWINGS)),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
@@ -255,17 +264,17 @@ class Svenja(Task):
         # find out that it is on the right way before it touches the ground.
         p, g, right = self.turn(self.rhythm), self.gait, 0.0
         for i, k in enumerate(GROUP):
-            if g.steady(i) == (-1 if (swings := self._swings(p + 0.5 * k)) else 1):
+            if g.steady(i) == (-1 if (swings := self._swings(p + 0.5 * k, i // 2)) else 1):
                 right += 1
             elif not swings and not g.down[i]:
                 right += 0.5 * min(1.0, max(0.0, 1 - g.bottom[i] / 0.3))
         right /= 6
         return max(0.0, 2 * right - 1) * min(1.0, max(0.0, self.pace / 0.3))
 
-    @staticmethod
-    def _swings(p: float) -> bool:
-        """Each leg shall be in the air for 0.4 of the time, in the middle of the first half of its round."""
-        return 0.05 < p % 1 < 0.45
+    def _swings(self, p: float, pair: int) -> bool:
+        """Each leg shall be in the air for about 0.4 of the time, in the middle of the first half of its round."""
+        lifts, lands = SWINGS[self.landing][pair]
+        return lifts < p % 1 < lands
 
     @reward(-0.2)
     def rocking_body(self) -> float:
