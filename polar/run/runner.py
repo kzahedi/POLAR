@@ -212,6 +212,7 @@ class Runner:
                 setattr(self, name, value)
             if self.new_task_file:
                 self.best = Best()  # the same reward may mean something else now
+                self.pieces, self.fresh = {}, []  # and there may be other rewards than when these steps were taken
         # what came after the last saved state is learned again, so it must not be there twice
         cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update)
         cut(self.folder / "episodes.jsonl", lambda line: line["episode"] < self.episodes)

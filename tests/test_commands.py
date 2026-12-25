@@ -1,5 +1,6 @@
 import json
 
+import time
 import numpy as np
 import pytest
 
@@ -71,7 +72,7 @@ def test_change_while_it_rests(c):
     c.stop("a")
     with pytest.raises(Problem, match="before a run"):
         c.change("a", settings={"policy_layers": "16"})
-    c.change("a", settings={"learning_rate": 0.002})
+    c.change("a", settings={"learning_rate": 0.002, "learning_rate_by_kl": False})
     c.start("a")
     now = c.status("a")["update"]
     assert wait_for(lambda: (s := c.status("a"))["update"] >= now + 2 and s)["last"]["learning rate"] == pytest.approx(0.002)
@@ -166,6 +167,30 @@ def test_a_changed_task_file_is_written_down(c, tmp_path):
     change = c.log("f")["changes"][-1]
     assert change["by"] == "polar" and (c.folder / "f" / change["what"]["task file"][0]).read_text() == TASK
     assert (c.folder / "f" / "task.py").read_text() == file.read_text()
+
+
+def test_a_new_reward_term_in_the_task_file(c, tmp_path):
+    """Steps that were taken before have no such reward. They must not get into the next update."""
+    import torch
+
+    file = tmp_path / "follow.py"
+    file.write_text(TASK)
+    c.new_run(str(file), name="f", settings={"steps_per_update": 4000, "pretrain_steps": 0})
+    for _ in range(20):
+        c.start("f")
+        time.sleep(0.3)
+        c.stop("f")
+        if torch.load(c.folder / "f" / "state.pt", weights_only=False)["pieces"]:
+            break
+    else:
+        pytest.fail("never stopped in the middle of an update")
+    i = TASK.index("    @reward")
+    file.write_text(TASK[:i] + "    @reward(0.5)\n    def extra(self):\n        return 1.0\n\n" + TASK[i:])
+    c.start("f")
+    now = c.status("f")["update"]
+    s = wait_for(lambda: (s := c.status("f"))["update"] >= now + 2 and s)
+    assert "reward: extra" in s["last"], s["message"]
+    c.stop("f")
 
 
 def test_socket_is_private_and_says_what_is_wrong(c):
