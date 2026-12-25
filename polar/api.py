@@ -85,6 +85,7 @@ class TaskInfo:
     has_teacher: bool = False
     uses_yars: bool = False
     text: str = ""
+    mirrored: tuple[str, ...] | None = None  # observations and actions that change their sign when left and right are swapped. None: not known
 
     def to_json(self) -> dict:
         return asdict(self)

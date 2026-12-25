@@ -116,6 +116,7 @@ class Task:
     observe: tuple | list = ()  # names of sensors, with * for anything, Command and Clock
     actions: tuple | list = ()  # Channel for commands of any size, or action(...) for choices; with a robot, all motors
     states: tuple | list = ()  # state(...), if a table can learn it
+    mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
 
     rng: np.random.Generator
     steps: int  # of this episode
@@ -294,6 +295,7 @@ def _info(task: Task) -> TaskInfo:
         settings=tuple(task.settings),
         has_teacher=type(task).teacher is not Task.teacher,
         uses_yars=bool(task.robot),
+        mirrored=task.mirrored,
         text=task.text or inspect.cleandoc(type(task).__doc__ or ""),
     )
 

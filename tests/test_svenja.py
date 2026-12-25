@@ -6,7 +6,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
+from polar.losses import find_mirror
 from polar.task import describe, load_task, make_env
 from polar.tasks.svenja.gait import TRIPODS, Gait, corners, turned
 
@@ -103,3 +105,30 @@ def test_walks_with_the_starting_gait():
         assert walking / 1000 > paid @ weights / 300 + 0.1, "walking must be worth more than standing still"
     finally:
         env.close()
+
+
+def test_left_and_right_are_mirror_images():
+    """From the axes of the joints: a turn about the axis (x, y, z) looks in the mirror like one about (x, -y, -z)."""
+    joints = {}
+
+    def collect(d):
+        for v in d.values() if isinstance(d, dict) else d if isinstance(d, list) else ():
+            collect(v)
+        if isinstance(d, dict) and str(d.get("name", "")).startswith(("front", "centre", "rear")) and ("rotational" in d or d.get("#tag") == "hinge"):
+            g = np.radians(d["pose"].get("gamma", 0))
+            axes = {"x": (np.cos(g), np.sin(g), 0), "y": (-np.sin(g), np.cos(g), 0), "z": (0, 0, 1)}
+            for k, axis in enumerate(sorted(d["rotational"])) if "rotational" in d else [(None, "x")]:
+                joints[d["name"] + ("" if k is None else f" {k + 1}")] = np.array(axes[axis])
+
+    collect(json.loads((HERE / "svenja.json").read_text()))
+    info = describe(load_task("svenja"))
+    ranges = {c.name: (c.low, c.high) for c in info.actions}
+    assert set(joints) == set(ranges) and len(joints) == 24
+    for name in (n for n in joints if "left" in n):
+        other = name.replace("left", "right")
+        same = joints[name] * (1, -1, -1) @ joints[other]
+        assert abs(same) == pytest.approx(1, abs=1e-6)
+        assert ranges[other] == pytest.approx(tuple(np.sign(same) * np.array(ranges[name])))
+    mirror = find_mirror(info)
+    x = torch.linspace(-1, 1, len(info.observations))
+    assert mirror.action_sign.tolist() == [1] * 24 and torch.equal(mirror.observations(mirror.observations(x)), x)

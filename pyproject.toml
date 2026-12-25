@@ -16,3 +16,6 @@ build-backend = "setuptools.build_meta"
 include = ["polar*"]
 [tool.setuptools.package-data]
 polar = ["**/*.json", "**/*.ply", "**/*.mesh", "**/*.material", "**/*.jpg", "**/*.png"]
+
+[tool.pytest.ini_options]
+markers = ["slow: learns for a while"]

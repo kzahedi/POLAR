@@ -28,6 +28,8 @@ class Svenja(Task):
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
     observe = ("sensor *", "contact binary *", Command("*"), Clock("rhythm"))
+    # Her body is its own mirror image, and the ranges of the joints on the left and on the right are too.
+    mirrored = ("tilt sideways", "turned", "speed sideways")
 
     # The starting gait, for front, centre and rear legs. Everything in -1..1, the range of each joint.
     middle = (-0.06, 0.01, 0.19)  # where the hip swings around; more is further forward
