@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QLineEdit, QListWidget, QLis
 from polar.window import theme, words
 from polar.window.actions import Actions
 from polar.window.forms import NumberEdit
+from polar.window.robot_check import RobotCheck
 from polar.window.widgets import Stepper, app_font, button, column, row, rule, set_state, text
 
 TASK, TITLE, SAYS, WRONG = (Qt.ItemDataRole.UserRole + i for i in range(4))
@@ -116,6 +117,7 @@ class NewRun(QDialog):
         values.setAlignment(Qt.AlignmentFlag.AlignBottom)
         self.setLayout(column(lists, self.about, rule(), values, self.problem, row(cancel, None, self.prepare, self.start), gap=14, margins=(24, 20, 24, 18)))
         self.layout().setStretch(0, 1)
+        self.layout().insertWidget(2, RobotCheck.beside(self.tasks, actions))
         self._check()
         actions.do(self, "tasks", self._tasks_came, self._failed)
 

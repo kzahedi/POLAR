@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import threading
+import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -219,10 +220,10 @@ def _strength(body: Body) -> list[Finding]:
         for a in j.axes:
             if a.active and a.turning and a.force and a.force > 0:
                 rows.append({"name": a.name, "force": a.force, "load": mass * GRAVITY * max(size / 2, float(np.linalg.norm(middle - j.place))), "lifts": abs(float(a.way @ down)), "carries": abs(float(a.way @ (down + sum(stands)))) if stands else 0.0})
-    if weak := [r for r in rows if r["force"] * SPARE < max(r["lifts"], r["carries"])]:
-        worst = max(weak, key=lambda r: max(r["lifts"], r["carries"]) / r["force"])
+    if too_weak := [r for r in rows if r["force"] * SPARE < max(r["lifts"], r["carries"])]:
+        worst = max(too_weak, key=lambda r: max(r["lifts"], r["carries"]) / r["force"])
         what = "carry the robot when it stands" if worst["carries"] >= worst["lifts"] else "lift what hangs on it"
-        out.append(Finding("too weak for the weight", True, f"Joints are too weak for the weight they carry: {_some([r['name'] for r in weak])}", f"{worst['name']} can push with {worst['force']:.3g} Nm. To {what} it needs about {_about(max(worst['lifts'], worst['carries']))} Nm.", 'Make these joints stronger ("force_max" in the robot file, or a setting of the task), or the robot lighter.'))
+        out.append(Finding("too weak for the weight", True, f"Joints are too weak for the weight they carry: {_some([r['name'] for r in too_weak])}", f"{worst['name']} can push with {worst['force']:.3g} Nm. To {what} it needs about {_about(max(worst['lifts'], worst['carries']))} Nm.", 'Make these joints stronger ("force_max" in the robot file, or a setting of the task), or the robot lighter.'))
     rows.sort(key=lambda r: r["force"])
     jumps = [b["force"] / a["force"] for a, b in zip(rows, rows[1:])]
     if jumps and max(jumps) >= FAR:
@@ -232,6 +233,8 @@ def _strength(body: Body) -> list[Finding]:
         force, share = lambda r: r["force"], lambda r: r["force"] / max(r["load"], 1e-9)
         if middle(strong, share) >= FAR * middle(weak, share):  # a finger may be weaker than an arm, because it carries less
             few, others, word = (weak, strong, "weaker") if len(weak) <= len(strong) else (strong, weak, "stronger")
+            if {r["name"] for r in few} == {r["name"] for r in too_weak}:
+                return out  # said already, and with more weight
             factor = middle(strong, force) / middle(weak, force)
             out.append(Finding("uneven strength", False, f"Joints are {_about(factor)} times {word} than the others: {_some([r['name'] for r in few])}", f"They have {_about(middle(few, force))} Nm, the others {_about(middle(others, force))} Nm. The difference is much larger than that of the weights they move, so it may be a slip in the robot file.", 'Compare "force_max" of these joints with the others.'))
     return out
@@ -316,7 +319,7 @@ class Checker:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.robots: dict[str, tuple[Body, dict, list[Finding]]] = {}
-        self.recordings: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.recordings: dict[tuple[str, str, int], tuple[int, dict]] = {}
 
     def robot(self, file: Path, build: Callable[[dict], None] = lambda robot: None, switch: str = "") -> tuple[str, Body, dict, list[Finding]]:
         whole = load(file)["yars"]
@@ -343,15 +346,15 @@ class Checker:
         """What the newest recordings of a run show. None if the robot does not report where its parts are."""
         moments, deep, looked = 0, {}, 0
         for file in files[-RECORDINGS:]:
-            known = (key, str(file))
             with self.lock:
-                if known not in self.recordings:
-                    try:
+                try:
+                    known = (key, str(file), file.stat().st_mtime_ns)
+                    if known not in self.recordings:
                         found = crossings(body, robot, file)
-                    except (OSError, ValueError, KeyError):
-                        continue  # deleted or broken; nothing to say about it
-                    _forget(self.recordings, 200)
-                    self.recordings[known] = found
+                        _forget(self.recordings, 200)
+                        self.recordings[known] = found
+                except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+                    continue  # deleted or broken; nothing to say about it
                 n, found = self.recordings[known]
             moments, looked = moments + n, looked + bool(n)
             for pair, depths in found.items():

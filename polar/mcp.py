@@ -27,7 +27,8 @@ PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
 Usual order: status; tasks and methods to see what there is; new_run; start; then metrics now and then. To improve a run use settings and change_settings, always with a "why", because the person sees it in the curves. Judge by the measures and by tests or test_policy, not only by the return: a policy can exploit the reward.
-Learning takes minutes to days. Start or change something, tell the person, and look again later instead of asking all the time."""
+Learning takes minutes to days. Start or change something, tell the person, and look again later instead of asking all the time.
+Use check before a new run learns: it says what is suspicious about the robot, such as parts that pass through each other."""
 
 TEXT, WHOLE, NUMBER, SWITCH = ({"type": t} for t in ("string", "integer", "number", "boolean"))
 RUN = TEXT | {"description": "Name of the run. Empty: the one that is working, or else the newest."}
