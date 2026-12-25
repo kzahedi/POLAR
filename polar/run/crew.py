@@ -29,7 +29,7 @@ class Simulator:
     closing: bool = False
     work: actor.Work | None = None
     since: float = 0.0  # of the present activity
-    policy_version: int = -1
+    policy: object = None  # the one it has. Its version is not enough: copying the teacher changes the policy before the first update
 
 
 class Crew:
@@ -68,9 +68,9 @@ class Crew:
         self.settings, self.info = settings, info
         self._task_version += 1
 
-    def give(self, member: Simulator, work: actor.Work, policy, version: int) -> None:
-        work.policy = policy if member.policy_version != version else None
-        member.policy_version, member.work, member.since = version, work, time.monotonic()
+    def give(self, member: Simulator, work: actor.Work, policy) -> None:
+        work.policy = policy if member.policy is not policy else None
+        member.policy, member.work, member.since = policy, work, time.monotonic()
         self._send(member, work)
 
     def look_after(self) -> list[tuple[int, Fragment]]:

@@ -294,7 +294,7 @@ class Runner:
                 break
             if time.monotonic() - self._recorded >= RECORDING_SECONDS:
                 work.record, self._recorded = True, time.monotonic()
-            self.crew.give(member, work, self.policy, self.update)
+            self.crew.give(member, work, self.policy)
 
     def _arrived(self, number: int, fragment: Fragment) -> None:
         self.pieces[number] = fragment

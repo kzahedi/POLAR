@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -123,6 +124,17 @@ def test_copies_the_teacher_first_then_learns(c, follow, monkeypatch):
     assert c.test_policy("copy", policy="0", episodes=2)["mean"]["measures"]["average miss"] < 0.1  # chance would give more than 0.8
 
 
+def test_a_new_policy_is_sent_also_if_its_version_is_the_same():
+    from polar.run import crew
+    sent = []
+    team = SimpleNamespace(_send=lambda member, work: sent.append(work.policy))
+    member = crew.Simulator(0, None, None, 0)
+    before, copied = SimpleNamespace(version=0), SimpleNamespace(version=0)
+    for policy in (before, before, copied, copied):
+        crew.Crew.give(team, member, SimpleNamespace(policy=None), policy)
+    assert sent == [before, None, copied, None]
+
+
 def test_pause_change_lend_and_give_back(c):
     c.new_run("pole", name="p", settings={"steps_per_update": 2000}, until=100_000_000, start=True)
     pid = status(c, "p")["pid"]
@@ -133,7 +145,7 @@ def test_pause_change_lend_and_give_back(c):
     steps = status(c, "p")["steps"]
     time.sleep(1.2)
     assert status(c, "p")["steps"] == steps
-    c.change("p", rewards={"balanced": 2.0}, losses={"entropy": 0.02}, settings={"learning_rate": 0.001}, why="more")
+    c.change("p", rewards={"balanced": 2.0}, losses={"entropy": 0.02}, settings={"learning_rate": 0.001, "learning_rate_by_kl": False}, why="more")
     assert c.continue_("p")["state"] == "running"
     now = status(c, "p")["update"]
     m = wait_for(lambda: (m := lines(c, "p", "metrics"))[-1]["update"] >= now + 3 and m)[-1]["values"]
