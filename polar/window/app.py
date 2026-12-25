@@ -684,8 +684,13 @@ def main(folder: str | Path | None = None) -> int:
     screen = QGuiApplication.primaryScreen().availableGeometry()
     window.resize(min(1440, screen.width() - 40), min(920, screen.height() - 40))
     window.show()
-    for s in (signal.SIGINT, signal.SIGTERM):  # runs go on, a robot that is shown is put away
-        signal.signal(s, lambda *_: app.quit())
+
+    def leave(*_) -> None:
+        window.leaving = True  # nobody is asked: runs go on, a robot that is shown is put away
+        app.quit()
+
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, leave)
     return app.exec()
 
 

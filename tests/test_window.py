@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import json
 import os
 import shutil
@@ -355,3 +357,25 @@ def _plain_ask(path: Path, line: bytes) -> dict:
         s.connect(str(path))
         s.sendall(line + b"\n")
         return json.loads(s.makefile("rb").readline())
+
+
+def test_a_signal_closes_the_window_without_a_question_and_the_run_goes_on(tmp_path):
+    from polar.commands import Commands
+
+    home = Path(tempfile.mkdtemp(prefix="polar", dir="/tmp"))  # short, because of the socket in it
+    c = Commands(tmp_path)
+    c.new_run("pole", name="p", until=100_000_000, start=True)
+    window = subprocess.Popen([sys.executable, "-m", "polar.window.app", str(tmp_path)], env=os.environ | {"QT_QPA_PLATFORM": "offscreen", "HOME": str(home)}, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(150):
+            if (home / ".polar" / "window.sock").exists() and c.status("p")["state"] == "running":
+                break
+            time.sleep(0.1)
+        time.sleep(1.5)  # the window has seen that it is learning
+        window.terminate()
+        assert window.wait(8) == 0
+        assert c.status("p")["state"] == "running"
+    finally:
+        window.kill()
+        c.stop("p")
+        shutil.rmtree(home)
