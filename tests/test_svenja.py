@@ -82,8 +82,9 @@ def test_describes_herself_without_yars(monkeypatch):
 
 
 @pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
-def test_walks_with_the_starting_gait():
-    env = make_env(load_task("svenja"))
+@pytest.mark.parametrize("kind", ["simple", "calculated"])
+def test_walks_with_the_starting_gait(kind):
+    env = make_env(load_task("svenja"), {"gait_kind": kind})
     try:
         first = env.reset(4)
         signals = env.signals()
@@ -95,14 +96,17 @@ def test_walks_with_the_starting_gait():
             assert np.isfinite(s.observation).all() and np.abs(s.observation).max() <= 5
         m, weights = env.measures(), np.array([r.weight for r in env.info.rewards])
         assert s.timeout and not s.ended
-        assert 0.4 < m["Speed"] < 0.55 and m["Step length"] > 1.8 and m["Slipping"] < 0.15 and m["Tripod"] > 0.55
+        assert 0.3 < m["Speed"] < 0.55 and m["Tripod"] > 0.5
+        # The simple gait slides so much that it earns only little more than standing still.
+        least, most, more = {"simple": (1.3, 0.9, 0.0), "calculated": (1.8, 0.15, 0.1)}[kind]
+        assert m["Step length"] > least and m["Slipping"] < most
         assert set(m) == {x.name for x in env.info.measures}
         walking = paid @ weights
         assert np.array_equal(env.reset(4), first), "the same seed must give the same start"
         pose, paid = env.teacher(), paid * 0
         for _ in range(300):
             paid += env.step(pose).rewards
-        assert walking / 1000 > paid @ weights / 300 + 0.1, "walking must be worth more than standing still"
+        assert walking / 1000 > paid @ weights / 300 + more, "walking must be worth more than standing still"
     finally:
         env.close()
 

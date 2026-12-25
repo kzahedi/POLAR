@@ -16,7 +16,7 @@ The runner lives on when the window closes. The window only reads files and send
 
 ## Tasks: `polar/yars.py`, `polar/task.py`, `polar/tasks/`
 
-- `Task` is the base class of a task file; `@reward(weight, text="")`, `@end`, `@measure(low, high, ...)`, `Clock(seconds)`, `observe`, `seconds`, `discount`, `settings`, `teacher(self)`, for tables `states`/`actions`.
+- `Task` is the base class of a task file; `@reward(weight, text="")`, `@end`, `@measure(low, high, ...)`, `Clock(seconds)`, `observe`, `seconds`, `discount`, `settings`, `teacher(self)`, for tables `states`/`actions`. `mirrored` names the values that change their sign in the mirror (None: she has no mirror image), so a method can share weights between left and right. `build(self, robot)` may change the robot (as JSON) before the simulator reads it, for example by a setting.
 - `load_task(path_or_name) -> type[Task]`: a file, or the name of a built-in task ("pole", "svenja"). `tasks() -> list[(name, path, text)]`.
 - `describe(task_class, settings: dict | None = None) -> TaskInfo`, without starting a simulator.
 - `make_env(task_class, settings: dict | None = None, window: bool = False) -> Env`.
@@ -57,11 +57,12 @@ The runner lives on when the window closes. The window only reads files and send
 | `task.py` | copy of the task file at the start |
 | `status.json` | `{"state": "starting" / "copying" / "running" / "paused" / "stopped" / "finished" / "problem", "update", "steps", "episodes", "simulators": wanted, "working": now, "lent", "steps_per_second", "pid", "socket", "message", "time"}` |
 | `metrics.jsonl` | for each update `{"update", "steps", "time", "values": {metric: number}}`. Always there: `return`, `episode length`, `steps per second`, `simulators`, `reward: <term>` (weighted sum per episode), `measure: <name>`; then those of the method |
-| `episodes.jsonl` | `{"episode", "steps", "update", "actor", "length", "return", "ended", "rewards": {term: unweighted sum}, "measures": {}, "recording"?: file}` |
+| `episodes.jsonl` | `{"episode", "steps", "update", "actor", "length", "return", "ended", "rewards": {term: unweighted sum}, "measures": {}, "recording"?: file}`; `"teacher": true` for walks of the teacher |
 | `changes.jsonl` | `{"time", "steps", "update", "by": "person" / "claude" / "polar", "what": {path: [old, new]}, "why"?}` |
 | `policies/` | `00000120.npz` (number of the update) at intervals, `best.npz`, `last.npz` |
 | `recordings/` | some episodes step by step, npz: `observations`, `actions`, `means`, `spreads`, `rewards` (T, R), `values`, `states`, `signals` (T, S), `signal_names`, `ended`, `version`. At most 100 are kept |
-| `state.pt` | everything to continue; written to a new file first, then renamed |
+| `state.pt` | everything to continue; written to a new file first, then renamed. It names its reward terms: if the task has others now, half-collected steps are dropped |
+| `live.log` | what the process of the Live tab said |
 
 ## Window: `polar/window/`
 
