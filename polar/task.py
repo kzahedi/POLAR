@@ -186,7 +186,7 @@ class Task:
         self._motor_values: list[Value] = []
         self.set_up()
         if self.robot:
-            self._sensor_values, self._motor_values, self.steps_per_second = read_robot(self.robot_file())
+            self._sensor_values, self._motor_values, self.steps_per_second = read_robot(self.robot_file(), self.build)
         self._marked = {kind: [] for kind in ("reward", "end", "measure", "observation")}
         for n in dict.fromkeys(n for c in reversed(type(self).__mro__) for n in vars(c)):
             f = getattr(type(self), n)
@@ -195,6 +195,9 @@ class Task:
 
     def set_up(self) -> None:
         """For a task whose actions, states or observations depend on its settings."""
+
+    def build(self, robot: dict) -> None:
+        """Changes the robot before it is built, for example its body by a setting. `robot` is what its file says; the file stays as it is."""
 
     @classmethod
     def file(cls) -> Path:
@@ -336,7 +339,7 @@ class TaskEnv:
             task._motor_low = np.array([x.low for x in m])
             task._motor_half = np.array([(x.high - x.low) / 2 for x in m])
             task.sensors, task.commands = np.zeros(len(v)), np.zeros(len(m))
-            task._yars = Yars(task.robot_file(), window=window)
+            task._yars = Yars(task.robot_file(), window=window, build=task.build)
         try:
             task.prepare()
         except BaseException:

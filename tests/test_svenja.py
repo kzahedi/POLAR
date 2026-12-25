@@ -132,3 +132,15 @@ def test_left_and_right_are_mirror_images():
     mirror = find_mirror(info)
     x = torch.linspace(-1, 1, len(info.observations))
     assert mirror.action_sign.tolist() == [1] * 24 and torch.equal(mirror.observations(mirror.observations(x)), x)
+
+
+def test_her_joints_can_be_made_faster():
+    robot = json.loads((HERE / "svenja.json").read_text())["yars"]["robots"][0]
+    robot = robot.get("robot", robot)
+    before = json.dumps(robot)
+    task = load_task("svenja")
+    task({}).build(robot)
+    assert json.dumps(robot) == before  # the standard is what her file says
+    task({"joint_speed": 1.2}).build(robot)
+    assert before.count('"velocity_max": 0.5') == 24 == json.dumps(robot).count('"velocity_max": 1.2')
+    assert "1.2" not in (HERE / "svenja.json").read_text().split('"velocity_max": ')[1][:4]

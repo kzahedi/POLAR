@@ -24,6 +24,7 @@ class Svenja(Task):
         Setting("rhythm", "number", 4.4, "Time for one step of each leg. The clock she sees, the starting gait and the reward for the tripod follow it", 1, 12, unit="s", live=False),
         Setting("top_speed", "number", 0.45, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False),
         Setting("smoothing", "number", 0.16, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False),
+        Setting("joint_speed", "number", 0.5, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
@@ -39,6 +40,12 @@ class Svenja(Task):
     knee = (-0.12, -0.1, 0.35)
     ankle = (-0.46, 0.23, -0.04)
     early = -0.01  # by how much of a round the lift comes before the hip swings forward
+
+    def build(self, robot: dict) -> None:
+        for joint in robot["actuators"]:
+            for motor in joint.get("rotational", {"": joint}).values():
+                if "velocity_max" in motor:
+                    motor["velocity_max"] = self.joint_speed
 
     def prepare(self) -> None:
         self._x, self._y, self._z = self.find("xyz position main *")

@@ -20,6 +20,7 @@ import threading
 import time
 import weakref
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,11 +89,16 @@ def _named(name: str, ranges: list[tuple[float, float, float, float]]) -> list[V
     return [Value(name if len(ranges) == 1 else f"{name} {i}", *map(float, r)) for i, r in enumerate(ranges, 1)]
 
 
-def read_robot(path: Path) -> tuple[list[Value], list[Value], float]:
-    """What the robot reports, what it can be told, and how often per second. From its file, without YARS."""
+def _nothing(robot: dict) -> None:
+    pass
+
+
+def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[list[Value], list[Value], float]:
+    """What the robot reports, what it can be told, and how often per second. From its file, without YARS. `build` may change the robot first."""
     try:
         robot = json.loads(Path(path).read_text())["yars"]["robots"][0]
         robot = robot.get("robot", robot)
+        build(robot)
     except FileNotFoundError:
         raise YarsError(f"The robot file {path} does not exist.") from None
     except (ValueError, KeyError, IndexError, TypeError) as e:
@@ -145,7 +151,7 @@ def _close_all() -> None:
 class Yars:
     """One running YARS with one robot. Not for several threads."""
 
-    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None):
+    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing):
         self.window, self.timeout = window, timeout
         self._process: subprocess.Popen | None = None
         self._guard: subprocess.Popen | None = None
@@ -153,11 +159,14 @@ class Yars:
         self._said: deque[str] = deque(maxlen=12)
         self._ports: queue.Queue[int | None] = queue.Queue()
         path, robot = Path(program) if program else find_yars(), Path(robot).resolve()
-        self.sensors, self.motors, self.steps_per_second = read_robot(robot)
+        self.sensors, self.motors, self.steps_per_second = read_robot(robot, build)
         self._folder = Path(tempfile.mkdtemp(prefix="polar-yars-"))
         try:
             file = self._folder / robot.name
-            file.write_text(json.dumps(_resolve(json.loads(robot.read_text()), robot.parent)))
+            whole = json.loads(robot.read_text())
+            first = whole["yars"]["robots"][0]
+            build(first.get("robot", first))
+            file.write_text(json.dumps(_resolve(whole, robot.parent)))
             home = path.parent.parent if path.parent.name == "bin" else path.parent
             command = [str(path), "--xml", str(file)]
             command += ["--geometry", geometry] if window else ["--nogui"]
