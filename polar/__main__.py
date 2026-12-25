@@ -1,0 +1,70 @@
+"""The command `polar`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="polar", description="Trains and analyses policies for robots with reinforcement learning. Without a command it opens the window.")
+    commands = parser.add_subparsers(dest="command", metavar="command", title="commands")
+    new = commands.add_parser("new", help="make a new run", description="Makes a new run. Everything else can be set later, in the window or over MCP.")
+    new.add_argument("task", help='a built-in task such as "pole" or "svenja", or a task file')
+    new.add_argument("--method", default="PPO", help="how it learns (PPO)")
+    new.add_argument("--name", default="", help="name of the run (the task with a number)")
+    new.add_argument("--simulators", type=int, default=2, help="how many work at the same time (2)")
+    new.add_argument("--until", type=int, help="end after so many steps")
+    new.add_argument("--seed", type=int, default=1, help="start of the random numbers (1)")
+    new.add_argument("--start", action="store_true", help="start it at once, in the background")
+    status = commands.add_parser("status", help="show all runs, or one", description="Shows how the runs are doing.")
+    status.add_argument("run", nargs="?", default="", help="name of a run")
+    for name, text in (("start", "start a run, or go on with it, in the background"), ("pause", "pause a run"), ("continue", "go on after a pause"), ("stop", "save a run and end its simulators")):
+        commands.add_parser(name, help=text, description=text.capitalize() + ".").add_argument("run", nargs="?", default="", help="name of a run (the one that is working, or else the newest)")
+    run = commands.add_parser("run", help="work on a run here, until it is stopped with Ctrl+C", description="Works on a run in this terminal. Ctrl+C saves it and ends it.")
+    run.add_argument("folder", help="the folder of the run")
+    commands.add_parser("mcp", help="let Claude use POLAR (Model Context Protocol)", description="Speaks the Model Context Protocol on standard input and output. Meant to be started by Claude.")
+    given = vars(parser.parse_args(arguments))
+    command = given.pop("command")
+
+    if command is None:
+        from polar.window.app import main as window
+
+        return window() or 0
+    if command == "mcp":
+        from polar.mcp import main as mcp
+
+        return mcp()
+
+    from polar.run.folder import Problem
+
+    try:
+        if command == "run":
+            from polar.run.runner import Runner
+
+            return Runner(given["folder"]).run()
+        from polar.commands import Commands
+
+        found = Commands().do({"new": "new_run"}.get(command, command), given)
+        if command == "status" and not given["run"]:
+            _show_all(found)
+        elif command in ("new", "start"):
+            print(f'{found["run"]}: {found["state"]}. {found["message"]}\n{found["folder"]}')
+        else:
+            print(json.dumps(found, indent=1, ensure_ascii=False))
+    except Problem as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _show_all(found: dict) -> None:
+    if not found["runs"]:
+        print(f'No runs yet in {found["folder"]}. Make one: polar new pole --start')
+    for r in found["runs"]:
+        print(f'{r["run"]:24} {r["state"]:9} {r["steps"]:>11,} of {r["until"] or 0:,} steps  {r["steps_per_second"] or 0:6.0f} per second  {r["simulators"]} simulators  {r["message"]}')
+
+
+if __name__ == "__main__":
+    sys.exit(main())

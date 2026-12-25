@@ -12,14 +12,16 @@ class Lines:
     """A file with one JSON object per line that somebody else is still writing."""
 
     def __init__(self, path: Path):
-        self.path, self.at = path, 0
+        self.path, self.at, self.again = path, 0, False
 
     def new(self) -> list[dict]:
+        """What was added. `again` is True if the file became shorter, so that everything is read anew."""
+        self.again = False
         try:
             with open(self.path, "rb") as f:
                 f.seek(0, 2)
                 if f.tell() < self.at:
-                    self.at = 0
+                    self.at, self.again = 0, True
                 f.seek(self.at)
                 data = f.read()
         except FileNotFoundError:
@@ -59,7 +61,10 @@ class RunData:
                 setattr(self, name, value)
                 new = True
         for name, lines in self._files.items():
-            if more := lines.new():
+            more = lines.new()
+            if lines.again:
+                getattr(self, name).clear()
+            if more or lines.again:
                 getattr(self, name).extend(more)
                 new = True
         return new
