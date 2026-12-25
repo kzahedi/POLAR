@@ -56,7 +56,7 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 .venv/bin/polar new svenja --method PPO --simulators 2 --start
 ```
 
-POLAR was developed with a YARS that has a few changes which are not in its repository yet. Two matter: how steady the sensors of her feet are, and `damping`, which makes joints driven by torques hold like muscles. With another version she may walk and look different.
+Use a YARS from 25 December 2026 or later (`e88f5cfb`). Older ones lack `damping`, which makes joints driven by torques hold like muscles, and she looks different there.
 
 ## Videos
 
