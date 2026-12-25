@@ -77,21 +77,22 @@ class Wanted:
 
 def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time. `told` hears how much is done, from 0 to 1."""
-    from polar.task import load_task, make_env
+    from polar.task import load_task, make_env, settings_of
 
     config, about = read_json(run / "config.json"), read_json(run / "task.json")
     file = _file(run, which)
     policy, loan, env = Policy.load(file), Loan(run), None
     task = load_task(config["task"]["file"])
-    rate, physics = round(about["steps_per_second"]), json.loads(Path(task(config["task"].get("settings")).robot_file()).read_text())["yars"]["simulator"]["frequency"]
+    settings = settings_of(task, config)
+    rate, physics = round(about["steps_per_second"]), json.loads(Path(task(settings).robot_file()).read_text())["yars"]["simulator"]["frequency"]
     every = max(round(physics / fps / slow), 1)  # physics of YARS from one picture to the next
     folder.mkdir(parents=True, exist_ok=True)
     copy = Path(shutil.copy(file, folder / "policy.npz"))
-    if new := {s.name: s.standard for s in task.settings if s.name not in config["task"].get("settings", {})}:
-        tell(f"{run.name} is older than some settings of its task, these have their standard value: {new}")
+    if new := {n: v for n, v in settings.items() if n not in config["task"].get("settings", {})}:
+        tell(f"{run.name} is older than some settings of its task, these are as they were then: {new}")
     loan.take()
     try:
-        env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
+        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
         made = [_pictures(folder)]  # how many there are at the start and after each step

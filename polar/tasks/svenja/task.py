@@ -32,17 +32,17 @@ class Svenja(Task):
     settings = (
         Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
         Setting("rhythm", "number", 4.4, "Time for one step of each leg. The clock she sees, the starting gait and the reward for the tripod follow it", 1, 12, unit="s", live=False),
-        Setting("top_speed", "number", 0.45, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False),
-        Setting("smoothing", "number", 0.16, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False),
-        Setting("joint_speed", "number", 0.5, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False),
-        Setting("control", "choice", "angle", "What a command to a joint means. angle: where it shall turn; it goes there with all its strength, whatever the load. torque: how hard it pushes, so it gives way to a larger load, like a muscle. For torque, YARS must have its torque control corrected", choices=("angle", "torque"), live=False),
-        Setting("stiffness", "number", 0.05, "Only for torque: how hard the starting gait pulls a joint to its place, as a share of the full strength for each degree", 0.001, 1, unit="1/degree", live=False),
-        Setting("lower_strength", "number", 1.0, "How strong knees and ankles are, compared with the robot file. There they are 200 times weaker than the hips and cannot carry her; at 15 they reach 7 percent of the hips", 0.1, 100, live=False),
-        Setting("damping", "number", 0.0, "Only for torque, and 1 is a good value: like a muscle, a joint holds the harder, the faster the load moves it, and pulls the weaker, the faster it turns itself. At 1 the full command turns a free joint at the joint speed. Without it (0) the joints rattle under her weight", 0, 5, live=False),
+        Setting("top_speed", "number", 0.52, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False, before=0.45),
+        Setting("smoothing", "number", 0.04, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False, before=0.16),
+        Setting("joint_speed", "number", 2.0, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False, before=0.5),
+        Setting("control", "choice", "torque", "What a command to a joint means. angle: where it shall turn; it goes there with all its strength, whatever the load. torque: how hard it pushes, so it gives way to a larger load, like a muscle. For torque, YARS must have its torque control corrected", choices=("angle", "torque"), live=False, before="angle"),
+        Setting("stiffness", "number", 0.3, "Only for torque: how hard the starting gait pulls a joint to its place, as a share of the full strength for each degree", 0.001, 1, unit="1/degree", live=False, before=0.05),
+        Setting("lower_strength", "number", 15.0, "How strong knees and ankles are, compared with the robot file. There they are 200 times weaker than the hips and cannot carry her; at 15 they reach 7 percent of the hips", 0.1, 100, live=False, before=1.0),
+        Setting("damping", "number", 1.0, "Only for torque, and 1 is a good value: like a muscle, a joint holds the harder, the faster the load moves it, and pulls the weaker, the faster it turns itself. At 1 the full command turns a free joint at the joint speed. Without it (0) the joints rattle under her weight", 0, 5, live=False, before=0.0),
         Setting("strength", "number", 1.0, "How strong her muscles are, compared with the robot file", 0.05, 5, live=False),
-        Setting("gait_kind", "choice", "simple", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
-        Setting("landing", "choice", "together", "What the reward for the tripod asks of the three legs that swing at the same time. together: they land in the same moment. one after the other: as in real ants, the middle leg lands first and lifts last, and it stands longest", choices=tuple(SWINGS)),
-        Setting("legs_collide", "switch", False, "Her legs and body bump into each other, as in a real ant. Without it they pass through each other, and she may learn a walk that no real body can do", live=False),
+        Setting("gait_kind", "choice", "low", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False, before="simple"),
+        Setting("landing", "choice", "one after the other", "What the reward for the tripod asks of the three legs that swing at the same time. together: they land in the same moment. one after the other: as in real ants, the middle leg lands first and lifts last, and it stands longest", choices=tuple(SWINGS), before="together"),
+        Setting("legs_collide", "switch", True, "Her legs and body bump into each other, as in a real ant. Without it they pass through each other, and she may learn a walk that no real body can do", live=False, before=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
@@ -270,12 +270,12 @@ class Svenja(Task):
         moves = zip(g.slide.tolist(), g.bottom.tolist())
         return sum(min(1.0, v / self.top_speed) * min(1.0, max(0.0, 1 - h / 0.1)) for v, h in moves) / 6
 
-    @reward(-0.3)
+    @reward(-0.6)
     def high_feet(self) -> float:
         """Feet that swing higher than 20 cm. An ant hardly lifts them; she needs just enough to swing clear of the ground."""
         return sum(min(1.0, max(0.0, h - 0.2) / 0.4) for h in self.gait.bottom.tolist()) / 6
 
-    @reward(0.4)
+    @reward(1.6)
     def tripod_rhythm(self) -> float:
         """How well the feet stand and swing in two groups of three, in time with her clock. Counts only as far as she walks."""
         # Standing still or stamping on the spot brings nothing. Holding one leg up all the time loses its share,
@@ -302,7 +302,7 @@ class Svenja(Task):
         tilting = hypot(self.pitch - self.tilt[0], self.roll - self.tilt[1]) * self.steps_per_second
         return min(1.0, tilting / 40 + abs(self.vz) / 0.6)
 
-    @reward(-0.1)
+    @reward(-0.5)
     def jerky_joints(self) -> float:
         """Sudden changes of the speed of the joints."""
         return min(1.0, self.jerk / 0.3)

@@ -22,6 +22,9 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Export:** a policy as a folder with numbers, names, ranges and an example that needs only numpy, to use it without POLAR.
 - **Levelled off:** POLAR says when the return has stopped growing. If you like, the run ends then.
 - **Several random starts:** the same run several times with other random numbers, one after the other, to see what was luck.
+- **A run like another one:** takes over all its settings, and you change what shall be different. POLAR lists the differences, and the run remembers which one it is like.
+- **A learned policy to begin with:** a new run can go on from the best, the last or any kept policy of another run, also with other rewards.
+- **A queue:** a run can wait until another one has finished.
 - **Tidy up:** a right click on a run archives, renames or deletes it, gives it a note or a star, or frees up space.
 - **MCP:** Claude and other assistants can use everything the window can.
 
@@ -48,6 +51,16 @@ The same from the command line:
 .venv/bin/polar status first
 .venv/bin/polar check first
 ```
+
+A run with the same settings, and after it one that begins with the best policy of the first:
+
+```sh
+.venv/bin/polar new --like first --name second --start
+.venv/bin/polar new --from first --name third pole --after second
+.venv/bin/polar queue
+```
+
+If the run that others wait for is stopped or has a problem, they wait until it has gone on and finished. `polar after third` takes a run out of the queue.
 
 `polar check` says what is suspicious about the robot of a run: parts that pass through each other, joints that are too weak, feet without friction and more, each with what to do. With `--task` it looks at a task or a robot file of YARS before there is a run. The window shows the same when you make a run and in the tab Task.
 

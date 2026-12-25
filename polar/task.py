@@ -456,6 +456,12 @@ def _built_in() -> dict[str, Path]:
     return dict(sorted((found | {p.parent.name: p for p in HERE.glob("*/task.py")}).items()))
 
 
+def settings_of(task: type[Task], config: dict) -> dict:
+    """The settings of the task for a run with this config. What is missing there came later than the run: it stays as it was then, even if new runs do it in another way."""
+    given = config["task"].get("settings") or {}
+    return {s.name: s.standard if s.before is None else s.before for s in task.settings if s.name not in given} | given
+
+
 def load_task(path_or_name: str | Path) -> type[Task]:
     """The task of a file, or a built-in one by its name. A file is read anew each time."""
     name, built_in = str(path_or_name), _built_in()

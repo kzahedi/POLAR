@@ -353,11 +353,13 @@ def test_a_broken_recording_is_passed_over(runs):
 def test_svenja_with_and_without_collisions():
     from polar.task import load_task
 
-    strong = {"lower_strength": 15.0, "control": "torque", "damping": 1.0, "joint_speed": 2.0}
+    strong = {"lower_strength": 15.0, "control": "torque", "damping": 1.0, "joint_speed": 2.0, "legs_collide": False}
     kinds = lambda settings: [f["kind"] for f in check.of_task(load_task("svenja"), settings)["findings"]]
     assert "no collisions" in kinds(strong) and '"legs_collide"' in check.of_task(load_task("svenja"), strong)["findings"][0]["do"]
     assert kinds(strong | {"legs_collide": True}) == []
-    assert kinds({"legs_collide": True}) == ["too weak for the weight"]  # as her file says it
+    assert kinds({}) == [], "a new run is made well"
+    old = {s.name: s.before for s in load_task("svenja").settings if s.before is not None}
+    assert kinds(old | {"legs_collide": True}) == ["too weak for the weight"]  # as her file says it
 
 
 def test_turns_are_those_of_yars():

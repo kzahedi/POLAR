@@ -11,14 +11,23 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="polar", description="Trains and analyses policies for robots with reinforcement learning. Without a command it opens the window.")
     commands = parser.add_subparsers(dest="command", metavar="command", title="commands")
     new = commands.add_parser("new", help="make a new run", description="Makes a new run. Everything else can be set later, in the window or over MCP.")
-    new.add_argument("task", help='a built-in task such as "pole" or "svenja", or a task file')
-    new.add_argument("--method", default="PPO", help="how it learns (PPO)")
+    new.add_argument("task", nargs="?", default="", help='a built-in task such as "pole" or "svenja", or a task file. Not needed with --like')
+    new.add_argument("--method", default="", help="how it learns (PPO)")
     new.add_argument("--name", default="", help="name of the run (the task with a number)")
-    new.add_argument("--simulators", type=int, default=2, help="how many work at the same time (2)")
+    new.add_argument("--simulators", type=int, help="how many work at the same time (2)")
     new.add_argument("--until", type=int, help="end after so many steps")
-    new.add_argument("--seed", type=int, default=1, help="start of the random numbers (1)")
+    new.add_argument("--seed", type=int, help="start of the random numbers (1)")
     new.add_argument("--random-starts", type=int, default=1, help="so many runs that differ only in their random numbers, one after the other (1)")
+    new.add_argument("--like", default="", metavar="RUN", help="take over everything from this run that is not given here")
+    new.add_argument("--from", dest="from_run", metavar="RUN", help="begin with a policy that this run has learned")
+    new.add_argument("--policy", dest="from_policy", default="", help='which one: "best", "last" or the number of an update (best)')
+    new.add_argument("--exploration", type=float, help="how much it explores at first (as much as that policy did)")
+    new.add_argument("--after", default="", metavar="RUN", help="it begins by itself when this run has finished")
     new.add_argument("--start", action="store_true", help="start it at once, in the background")
+    after = commands.add_parser("after", help="let a run begin when another one has finished", description="Puts a run into the queue: it begins by itself when another run has finished. After a stop or a problem of that run it goes on waiting.")
+    after.add_argument("run", help="the run that shall wait")
+    after.add_argument("after", nargs="?", default="", help="the run it waits for. Without it, the run leaves the queue")
+    commands.add_parser("queue", help="show which runs wait for another one", description="Shows which runs begin when another one has finished.")
     status = commands.add_parser("status", help="show all runs, or one", description="Shows how the runs are doing.")
     status.add_argument("run", nargs="?", default="", help="name of a run")
     for name, text in (("start", "start a run, or go on with it, in the background"), ("pause", "pause a run"), ("continue", "go on after a pause"), ("stop", "save a run and end its simulators")):
@@ -96,17 +105,20 @@ def main(arguments: list[str] | None = None) -> int:
         if command == "test":
             _show_test(_test(Commands(), given))
             return 0
-        found = Commands().do({"new": "new_run", "export": "export_policy", "space": "about_run", "bring-back": "bring_back", "delete-run": "delete_run"}.get(command, command), given)
+        found = Commands().do({"new": "new_run", "after": "start_after", "export": "export_policy", "space": "about_run", "bring-back": "bring_back", "delete-run": "delete_run"}.get(command, command), given)
         if command == "status" and not given["run"]:
             _show_all(found)
         elif command in ("new", "start"):
             print(f'{found["run"]}: {found["state"]}. {found["message"]}\n{found["folder"]}')
+            print(*found.get("notes", []), sep="\n", end="\n" if found.get("notes") else "")
             if command == "new":
                 _warn(found["run"])
         elif command == "check":
             from polar.check import as_text
 
             print(as_text(found))
+        elif command in ("after", "queue"):
+            print("\n".join(f'{q["run"]} begins when {q["after"]} has finished ({q["state"]} now)' for q in found["queue"]) or "No run waits for another one")
         else:
             print(json.dumps(found, indent=1, ensure_ascii=False))
     except Problem as e:

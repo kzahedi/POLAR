@@ -14,8 +14,15 @@ from polar.methods.base import Method, clean, explained_variance
 from polar.policy import Policy
 
 
+def _difference(q: np.ndarray, visits: np.ndarray) -> float:
+    """The usual difference between the actions of a state, weighted by how often it was visited."""
+    often = visits.sum(1)
+    return max(float((q.std(1) * often).sum() / max(often.sum(), 1)), 1e-9)
+
+
 class QTable(Method):
     name = "Q-table"
+    KINDS = ("table",)
     text = ("Learns one value for each action in each state: the return that follows. Better actions become more probable, first a little, later clearly. "
             "Nothing is hidden: the whole policy can be read as a table. Only for tasks with few states.")
 
@@ -54,6 +61,19 @@ class QTable(Method):
             Metric("time to learn", "Data", "Seconds for the calculation of this update.", unit="s"),
         ]
 
+    @classmethod
+    def exploring_like(cls, policy: Policy, exploration: float | None, settings: dict) -> dict:
+        """The temperature of a policy is in units of its values, the setting in those of the usual difference between actions."""
+        now = policy.temperature / _difference(policy.q(), policy.visits()) if exploration is None else exploration
+        now = min(max(float(f"{now:.4g}"), 0.001), 1000.0)
+        return {"temperature_start": now, "temperature_end": min(now, settings["temperature_end"])}
+
+    def start_from(self, policy: Policy, exploration: float | None = None, rate: float | None = None, steps: int = 0, more: dict | None = None) -> None:
+        """How much it explores is in the settings, see exploring_like."""
+        if why := self.unfit(policy):
+            raise ValueError(why)
+        self.q, self.visits = policy.q().copy(), policy.visits().copy()
+
     def __init__(self, info: TaskInfo, settings: dict | None = None, losses: dict | None = None, reward_weights: dict | None = None, seed: int = 0):
         super().__init__(info, settings, losses, reward_weights, seed)
         self.q = np.zeros((len(info.states), len(info.actions)))
@@ -65,15 +85,10 @@ class QTable(Method):
         share = min(self.steps / s["temperature_steps"], 1)
         return s["temperature_start"] ** (1 - share) * s["temperature_end"] ** share
 
-    def _difference(self) -> float:
-        """The usual difference between the actions of a state, weighted by how often it was visited."""
-        often = self.visits.sum(1)
-        return max(float((self.q.std(1) * often).sum() / max(often.sum(), 1)), 1e-9)
-
     def policy(self) -> Policy:
         info = self.info
         return Policy("table", [c.name for c in info.observations], [c.name for c in info.actions], info.states, self.version, q_values=self.q.copy(), seen=self.visits.copy(),
-                      temperature=self._temperature() * self._difference())
+                      temperature=self._temperature() * _difference(self.q, self.visits))
 
     def update(self, fragments: Sequence[Fragment]) -> dict[str, float]:
         began, s, q = time.perf_counter(), self.settings, self.q

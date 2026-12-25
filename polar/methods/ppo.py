@@ -13,7 +13,7 @@ from torch import nn
 
 from polar.api import Fragment, Metric, Setting, TaskInfo, Term
 from polar.losses import Batch, Mirror, beyond_the_range, find_mirror
-from polar.methods.base import STEPS, Method, Normaliser, clean, common_terms, copied, explained_variance, joint_groups, layer_sizes, network, network_settings, numbers, share_sides, teacher_settings
+from polar.methods.base import STEPS, Method, Normaliser, clean, common_terms, copied, explained_variance, joint_groups, layer_sizes, network, network_settings, numbers, put_numbers, share_sides, teacher_settings
 from polar.policy import HALF_LOG_2PI, Policy
 
 
@@ -41,6 +41,8 @@ class PPO(Method):
             "but never moves far in one update. Robust, and the usual first choice for walking robots. Needs many steps, because it uses each of them for one update only.")
     PARTS = {"policy": clipped_policy, "value": value_error, "entropy": less_entropy, "beyond the range": beyond_the_range}
     RATES = (1e-5, 3e-3)  # borders if the learning rate follows the KL
+    KINDS = ("gaussian", "categorical")
+    WAITS, FORESEES = 5, 0.5  # a policy from another run rests for at most so many updates, until the critic explains so much of the returns
 
     @classmethod
     def settings_for(cls, info: TaskInfo) -> list[Setting]:
@@ -66,7 +68,7 @@ class PPO(Method):
                 Setting("spread_memory", "number", 0.0, "How long chance pushes a joint in the same direction. At 0 it is new in every step, and a robot with slow or smoothed joints hardly moves by it. A few hundredths of a second already try out whole movements.", 0.0, 1.0, unit="s", group="Exploration"),
             ]
         if isinstance(find_mirror(info), Mirror):
-            found.append(Setting("symmetric", "switch", info.mirrored is not None, "Left and right share their weights: a mirrored situation, half a step later, gets the mirrored commands. Half as many weights to learn, and every step teaches both sides. Switch it off if the robot shall limp, turn, or is not the same on both sides.", live=False, group="Networks"))
+            found.append(Setting("symmetric", "switch", info.mirrored is not None, "Left and right share their weights: a mirrored situation, half a step later, gets the mirrored commands. Half as many weights to learn, and every step teaches both sides. Switch it off if the robot shall limp, turn, or is not the same on both sides.", live=False, group="Networks", before=False))
         return found + network_settings() + teacher_settings(info)
 
     @classmethod
@@ -122,7 +124,12 @@ class PPO(Method):
         self.seen = Normaliser(inputs)
         self.value_mean, self.value_spread, self._values_known = 0.0, 1.0, False
         self.rate = s["learning_rate"]
+        self.waits = 0  # so many updates the policy may still rest while the critic learns
         self._new_optimiser()
+
+    @property
+    def resting(self) -> bool:
+        return self.waits > 0
 
     def _new_optimiser(self) -> None:
         self.optimiser = torch.optim.Adam([{"params": self._policy_weights()}, {"params": list(self.critic.parameters())}], lr=self.rate, eps=1e-5)
@@ -190,7 +197,7 @@ class PPO(Method):
     def _scale_values(self, returns: np.ndarray) -> None:
         """The critic learns returns with mean 0 and spread 1. Its last layer is adapted, so that what it says stays the same."""
         old_mean, old_spread = self.value_mean, self.value_spread
-        share = 0.2 if self._values_known else 1.0
+        share = 0.2 if self._values_known and not self.waits else 1.0
         mean = old_mean + share * (returns.mean() - old_mean)
         square = (1 - share) * (old_spread**2 + old_mean**2) + share * (returns**2).mean()
         self.value_mean, self.value_spread = float(mean), float(max(math.sqrt(max(square - mean**2, 0)), 1e-3 * abs(mean), 1e-6))
@@ -212,6 +219,28 @@ class PPO(Method):
                 ((self.critic(data["seen"][i])[:, 0] - data["returns"][i]) ** 2).mean().backward()
                 optimiser.step()
 
+    def _teach_critic(self, fragments: Sequence[Fragment], data: dict[str, torch.Tensor], rewards: np.ndarray) -> None:
+        """The returns that the policy of these steps reaches. The policy stays as it is."""
+        optimiser = torch.optim.Adam(self.critic.parameters(), lr=1e-3)
+        for _ in range(5):  # what follows after the end of a piece is only known from the critic, so it takes a few rounds
+            expected, expected_next = self._expect(data)
+            returns = self._advantages(fragments, rewards, expected, expected_next, 1.0) + expected
+            self._scale_values(returns)
+            data["returns"] = torch.from_numpy((returns - self.value_mean) / self.value_spread).float()
+            self._learn_values(data, 256, 10, optimiser)
+
+    def _critic_first(self, fragments: Sequence[Fragment], data: dict[str, torch.Tensor], rewards: np.ndarray, foreseen: float) -> dict[str, float]:
+        """After a start from a policy: as long as the critic does not know what this policy reaches, its advice is noise and would only spoil it. Empty if the policy can learn now."""
+        if foreseen > self.FORESEES:  # as when the rewards are the same as before
+            self.waits = 0
+            return {}
+        data["seen"] = self._see(data["observations"])
+        self._teach_critic(fragments, data, rewards)
+        self._tie()
+        self.waits -= 1
+        self.version += 1
+        return {"KL": 0.0, "epochs used": 0.0, "learning rate": self.rate, "explained variance": foreseen} | self._spreads()
+
     def update(self, fragments: Sequence[Fragment]) -> dict[str, float]:
         began, s = time.perf_counter(), self.settings
         self._begin()
@@ -227,6 +256,8 @@ class PPO(Method):
         advantages = self._advantages(fragments, rewards, expected, expected_next, s["gae_lambda"])
         reached = self._advantages(fragments, rewards, expected, expected_next, 1.0) + expected
         returns = advantages + expected
+        if self.waits and (found := self._critic_first(fragments, data, rewards, explained_variance(expected, reached))):
+            return clean(found | {"expected return": float(expected.mean()), "actual return": float(reached.mean()), "surprise": float(advantages.std()), "reward per step": float(rewards.mean()), "time to learn": time.perf_counter() - began})
         self._scale_values(returns)
         data["seen"] = self._see(data["observations"])
         data["returns"] = torch.from_numpy((returns - self.value_mean) / self.value_spread).float()
@@ -363,13 +394,7 @@ class PPO(Method):
             falling.step()
 
         rewards = self._weighted(data["rewards"]).double().numpy()
-        optimiser = torch.optim.Adam(self.critic.parameters(), lr=1e-3)
-        for _ in range(5):  # what follows after the end of a piece is only known from the critic, so it takes a few rounds
-            expected, expected_next = self._expect(data)
-            returns = self._advantages(fragments, rewards, expected, expected_next, 1.0) + expected
-            self._scale_values(returns)
-            data["returns"] = torch.from_numpy((returns - self.value_mean) / self.value_spread).float()
-            self._learn_values(data, size, 10, optimiser)
+        self._teach_critic(fragments, data, rewards)
         expected, expected_next = self._expect(data)
         reached = self._advantages(fragments, rewards, expected, expected_next, 1.0) + expected
 
@@ -386,10 +411,52 @@ class PPO(Method):
         self.version += 1
         return clean(found | self._spreads())
 
+    # --- starting from a policy ---
+
+    @classmethod
+    def exploring_like(cls, policy: Policy, exploration: float | None, settings: dict) -> dict:
+        if policy.kind == "categorical":
+            if exploration is not None:
+                raise ValueError("This policy chooses between actions. How much it explores is part of its network and cannot be set.")
+            return {}
+        low = float(policy.spread.min()) if exploration is None else exploration
+        return {"spread_lowest": max(float(f"{low * 0.995:.3g}"), 0.001)} if low < settings.get("spread_lowest", 0) else {}  # else it would jump up after the first update
+
+    def unfit(self, policy: Policy) -> str:
+        if why := super().unfit(policy) or self._unfit_network(policy):
+            return why
+        if self._ties:  # what sharing would change
+            put, now = [m for m in self.actor if isinstance(m, nn.Linear)], numbers(self.actor)
+            put_numbers(self.actor, policy.layers())
+            self._ties[0]()
+            off = max(float(np.abs(a - b).max()) for (w, c), (v, d) in zip(numbers(self.actor), policy.layers()) for a, b in ((w, v), (c, d)))
+            put_numbers(self.actor, now)
+            if off > 1e-3 * max(float(m.weight.detach().abs().max()) for m in put):
+                return 'Left and right are different in this policy, so "symmetric" has to be off.'
+        return ""
+
+    def start_from(self, policy: Policy, exploration: float | None = None, rate: float | None = None, steps: int = 0, more: dict | None = None) -> None:
+        if why := self.unfit(policy):
+            raise ValueError(why)
+        put_numbers(self.actor, policy.layers())
+        if self.log_spread is not None:
+            with torch.no_grad():
+                self.log_spread.copy_(torch.tensor(policy.spread if exploration is None else np.full(len(policy.spread), exploration)).log())
+        if self.settings["normalise"]:
+            self.seen.like(policy, max(steps, 20_000) * (2 if self._ties else 1))
+        if policy.critic_activation == self.settings["activation"] and put_numbers(self.critic, policy.critic_layers()):
+            self.value_mean, self.value_spread, self._values_known = policy.value_mean, policy.value_spread, True
+        self._tie()
+        self.waits = self.WAITS
+        if self.settings["learning_rate_by_kl"]:  # a policy that explores little moves far by a small change. The optimiser is new, and its first steps are its largest
+            self.rate = min(max((rate or self.settings["learning_rate"]) / 3, self.RATES[0]), self.settings["learning_rate"])
+        self._new_optimiser()
+
     # --- saving ---
 
     def state(self) -> dict:
         return super().state() | {
+            "waits": self.waits,
             "actor": {k: v.clone() for k, v in self.actor.state_dict().items()}, "critic": {k: v.clone() for k, v in self.critic.state_dict().items()},
             "log_spread": None if self.log_spread is None else self.log_spread.detach().clone(), "seen": self.seen.state(),
             "values": [self.value_mean, self.value_spread, self._values_known], "rate": [self.settings["learning_rate"], self.rate], "optimiser": copied(self.optimiser.state_dict())}
@@ -406,6 +473,7 @@ class PPO(Method):
                 self.log_spread.copy_(state["log_spread"])
         self.seen.load(state["seen"])
         self.value_mean, self.value_spread, self._values_known = state["values"]
+        self.waits = state.get("waits", 0)
         if state["rate"][0] == self.settings["learning_rate"]:  # else a person has set another one in the meantime
             self.rate = state["rate"][1]
         self._new_optimiser()

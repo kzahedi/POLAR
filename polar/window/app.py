@@ -20,6 +20,7 @@ from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QIcon,
 from PySide6.QtWidgets import QApplication, QCheckBox, QInputDialog, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
 
 from polar import manage
+from polar.begin import candidates
 from polar.progress import seconds_left
 from polar.rundata import Lines, RunData, runs
 from polar.window import notify, theme, words
@@ -29,6 +30,7 @@ from polar.window.door import HOME, Answer, Door
 from polar.window.new_run import NewRun, most_simulators
 from polar.window.run_menu import KEYS, RunList, RunMenu
 from polar.window.robot_check import Watch
+from polar.window.waiting import Waiting
 from polar.window.widgets import Stepper, app_font, button, column, draw_spark, dress, row, rule, text
 from polar.window.work import background
 
@@ -417,7 +419,7 @@ class Window(QMainWindow):
         self.list = RunList()
         self.list.setModel(self.model)
         self.list.setItemDelegate(RunDelegate(self.list))
-        self.menu = RunMenu(self, self.actions, folder, self.read_soon)
+        self.menu = RunMenu(self, self.actions, folder, self.read_soon, self.new_run_like, self.start_after)
         self.list.wanted.connect(lambda at, where: self.menu.open(self.model.rows[at.row()][0], where))
         self.archive = Archive(self.menu)
         self.archive.unfolded.connect(self.read_soon)
@@ -429,6 +431,7 @@ class Window(QMainWindow):
         self.none.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.none.setContentsMargins(16, 60, 16, 0)
         self.controls = Controls(self.actions)
+        self.waiting = Waiting(self.actions, folder, lambda: self.run)
         self.controls.look.connect(lambda: self.show_place(tab="Task"))
         self.notifier = notify.Notifier(self)
         self.more = button("⋯", "quiet", self.list.ask, f"What can be done with the chosen run ({KEYS[0].toString(QKeySequence.SequenceFormat.NativeText)}, or the right button)")
@@ -443,6 +446,7 @@ class Window(QMainWindow):
         side.setLayout(column(head, self.none, self.list, rule(), self.controls, gap=0, margins=(0, 0, 1, 0)))
         side.layout().setStretch(2, 1)
         side.layout().insertWidget(3, self.archive)  # below the list
+        side.layout().insertWidget(side.layout().count() - 2, self.waiting)  # above the box of the chosen run
         self.side_layout = side.layout()
 
         self.tabs = QTabBar()
@@ -593,6 +597,7 @@ class Window(QMainWindow):
             self.run = run
             self.setWindowTitle(f"{run.name} – POLAR")
             self.controls.show_run(run)
+            self.waiting.clock.start(0)
             for place in self.places.values():
                 place.run = run
             for place in self.places.values():
@@ -630,8 +635,17 @@ class Window(QMainWindow):
         else:
             place.refresh()
 
-    def new_run(self) -> None:
-        dialog = NewRun(self.actions, [p.name for p in self.shorts], self)  # those in the archive too, so that they can come back
+    def new_run_like(self, folder: Path) -> None:
+        """The dialog with everything that this run has."""
+        self.new_run(folder.name)
+
+    def start_after(self, folder: Path) -> None:
+        """Lets a run wait for another one, for a menu."""
+        ahead = lambda found: self.waiting.ask(folder.name, found) if found else self.say(f"No other run is working that {folder.name} could wait for.")
+        background(self, lambda: candidates(runs(self.folder), folder), ahead, self.actions.problem)
+
+    def new_run(self, like: str = "") -> None:
+        dialog = NewRun(self.actions, [p.name for p in self.shorts], self, like)  # those in the archive too, so that they can come back
         dialog.made.connect(lambda name: self.choose(self.folder / name))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.open()
@@ -669,7 +683,7 @@ class Window(QMainWindow):
         """The person sees what Claude does."""
         run = Path(given.get("run") or (found.get("run", "") if isinstance(found, dict) else "")).name
         of = f" {run}" if run else " the run"
-        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss.", "rename": f"Claude renamed{of} to {given.get('to')}.", "archive": f"Claude put{of} into the archive, below the list.", "bring_back": f"Claude brought{of} back from the archive.", "delete_run": f"Claude put{of} into the Trash."}.get(name, "")
+        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss.", "rename": f"Claude renamed{of} to {given.get('to')}.", "archive": f"Claude put{of} into the archive, below the list.", "bring_back": f"Claude brought{of} back from the archive.", "delete_run": f"Claude put{of} into the Trash.", "start_after": (f"Claude put{of} into the queue: it begins after {found.get('after')}." if isinstance(found, dict) and found.get("after") else f"Claude took{of} out of the queue.")}.get(name, "")
         if name == "change" and isinstance(found, dict) and found.get("what"):
             said = f"Claude changed{of}: {words.change_text(found['what'])}." + (f" {given['why']}" if given.get("why") else "")
         if said:

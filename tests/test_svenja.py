@@ -9,10 +9,11 @@ import pytest
 import torch
 
 from polar.losses import find_mirror
-from polar.task import describe, load_task, make_env
+from polar.task import describe, load_task, make_env, settings_of
 from polar.tasks.svenja.gait import TRIPODS, Gait, corners, turned
 
 HERE = Path(__file__).parents[1] / "polar" / "tasks" / "svenja"
+OLD = {s.name: s.before for s in load_task("svenja").settings if s.before is not None}  # as her file says it, with joints that turn to an angle
 
 
 def walk(slide: float = 0.0, seconds: float = 20, speed: float = 0.4, period: float = 5.0, stands: float | tuple = 0.6, later: tuple = (0, 0, 0)) -> Gait:
@@ -114,7 +115,7 @@ def test_the_robot_comes_with_all_its_files():
 
 def test_describes_herself_without_yars(monkeypatch):
     monkeypatch.setenv("POLAR_YARS", "/nothing")
-    info = describe(load_task("svenja"), {"seconds": 12})
+    info = describe(load_task("svenja"), OLD | {"seconds": 12})
     names = [o.name for o in info.observations]
     assert len(info.actions) == 24 and not info.discrete and info.has_teacher and info.uses_yars
     assert len(names) == 62 and {"front left Fe-Ma 1", "command rear right Ti-Ta", "contact binary rear right tarsus", "clock sine", "speed forward"} <= set(names)
@@ -123,7 +124,7 @@ def test_describes_herself_without_yars(monkeypatch):
 
 
 def test_with_torques_she_feels_how_fast_her_joints_turn():
-    plain, info = describe(load_task("svenja")), describe(load_task("svenja"), {"control": "torque"})
+    plain, info = describe(load_task("svenja"), OLD), describe(load_task("svenja"), OLD | {"control": "torque"})
     assert all((a.low, a.high, a.unit) == (-100, 100, "percent") for a in info.actions) and [a.name for a in info.actions] == [a.name for a in plain.actions]
     speeds = [o for o in info.observations if o.name not in {p.name for p in plain.observations}]
     assert len(speeds) == 24 and all(o.name.startswith("speed ") and o.unit == "degrees/s" for o in speeds)
@@ -137,7 +138,7 @@ def test_with_torques_she_feels_how_fast_her_joints_turn():
 
 @pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
 def test_a_torque_moves_its_joint_and_gives_way_to_her_weight():
-    env = make_env(load_task("svenja"), {"control": "torque", "stiffness": 0.2, "smoothing": 0.04, "joint_speed": 1, "start_noise": 0})
+    env = make_env(load_task("svenja"), OLD | {"control": "torque", "stiffness": 0.2, "smoothing": 0.04, "joint_speed": 1, "start_noise": 0})
     t = env.task
     try:
         for k in range(24):
@@ -163,9 +164,9 @@ def test_a_torque_moves_its_joint_and_gives_way_to_her_weight():
 
 
 @pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
-@pytest.mark.parametrize("kind", ["simple", "calculated"])
+@pytest.mark.parametrize("kind", ["simple", "calculated", "standard"])
 def test_walks_with_the_starting_gait(kind):
-    env = make_env(load_task("svenja"), {"gait_kind": kind})
+    env = make_env(load_task("svenja"), {} if kind == "standard" else OLD | {"gait_kind": kind})
     try:
         first = env.reset(4)
         signals = env.signals()
@@ -179,7 +180,7 @@ def test_walks_with_the_starting_gait(kind):
         assert s.timeout and not s.ended
         assert 0.3 < m["Speed"] < 0.55 and m["Tripod"] > 0.5
         # The simple gait slides so much that it earns only little more than standing still.
-        least, most, more = {"simple": (1.3, 0.9, 0.0), "calculated": (1.8, 0.15, 0.1)}[kind]
+        least, most, more = {"simple": (1.3, 0.9, 0.0), "calculated": (1.8, 0.15, 0.1), "standard": (1.8, 0.4, 0.1)}[kind]
         assert m["Step length"] > least and m["Slipping"] < most
         assert set(m) == {x.name for x in env.info.measures}
         walking = paid @ weights
@@ -206,7 +207,7 @@ def test_left_and_right_are_mirror_images():
                 joints[d["name"] + ("" if k is None else f" {k + 1}")] = np.array(axes[axis])
 
     collect(json.loads((HERE / "svenja.json").read_text()))
-    info = describe(load_task("svenja"))
+    info = describe(load_task("svenja"), OLD)
     ranges = {c.name: (c.low, c.high) for c in info.actions}
     assert set(joints) == set(ranges) and len(joints) == 24
     for name in (n for n in joints if "left" in n):
@@ -224,9 +225,9 @@ def test_her_joints_can_be_made_faster():
     robot = robot.get("robot", robot)
     before = json.dumps(robot)
     task = load_task("svenja")
-    task({}).build(robot)
-    assert json.dumps(robot) == before  # the standard is what her file says
-    task({"joint_speed": 1.2}).build(robot)
+    task(OLD).build(robot)
+    assert json.dumps(robot) == before  # nothing but what her file says
+    task(OLD | {"joint_speed": 1.2}).build(robot)
     assert before.count('"velocity_max": 0.5') == 24 == json.dumps(robot).count('"velocity_max": 1.2')
     assert "1.2" not in (HERE / "svenja.json").read_text().split('"velocity_max": ')[1][:4]
 
@@ -290,7 +291,11 @@ def test_only_high_feet_cost():
     assert paid == pytest.approx([0, 0, 0.5, 1, 1])
 
 
-def test_runs_from_before_damping_keep_their_joints():
-    """Their settings do not name it, so its standard value must leave everything as it was."""
-    standard = {s.name: s.standard for s in load_task("svenja").settings}
-    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle" and standard["legs_collide"] is False and standard["landing"] == "together"
+def test_an_older_run_stays_as_it_was():
+    task = load_task("svenja")
+    old = {s.name: s.standard for s in task.settings if s.name != "legs_collide"}
+    known = settings_of(task, {"task": {"settings": old}})
+    assert known["legs_collide"] is False and task(None).legs_collide is True, "new runs do it in another way"
+    assert {n: known[n] for n in old} == old
+    oldest = settings_of(task, {"task": {}})  # it names nothing at all, so everything is as her file says it
+    assert OLD.items() <= oldest.items() and oldest["damping"] == 0 and oldest["lower_strength"] == 1 and oldest["control"] == "angle" and oldest["landing"] == "together"

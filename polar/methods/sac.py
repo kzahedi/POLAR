@@ -13,7 +13,7 @@ from torch import nn
 
 from polar.api import Fragment, Metric, Setting, TaskInfo, Term
 from polar.losses import Batch
-from polar.methods.base import Method, Normaliser, clean, common_terms, copied, explained_variance, layer_sizes, network, network_settings, numbers, teacher_settings
+from polar.methods.base import Method, Normaliser, clean, common_terms, copied, explained_variance, layer_sizes, network, network_settings, numbers, put_numbers, teacher_settings
 from polar.policy import HALF_LOG_2PI, Policy
 
 
@@ -53,6 +53,7 @@ class OffPolicy(Method):
 
     HEAD = False  # whether the policy gives its own spread
     EVERY = 1  # the policy learns in every ... step of the critics
+    KINDS = ("squashed",)
 
     @classmethod
     def fits(cls, info: TaskInfo) -> str:
@@ -66,7 +67,7 @@ class OffPolicy(Method):
             Setting("minibatch", "whole", 256, "Steps from the memory for one change of the networks.", 8, 10_000, group="Data"),
             Setting("memory", "whole", 200_000, "Steps that are remembered. The oldest are forgotten first.", 1000, 5_000_000, live=False, group="Data"),
             Setting("random_steps", "whole", 2000, "Steps with random commands at the start, to see a bit of everything. Left out after copying a teacher.", 0, 1_000_000, live=False, group="Exploration"),
-            Setting("critics_first", "whole", 5000, "Steps after copying a teacher in which only the critics learn. They have to find out what other commands lead to, before the policy may follow them.", 0, 1_000_000, live=False, group="Start"),
+            Setting("critics_first", "whole", 5000, "Steps after copying a teacher, or after a start from the policy of another run, in which only the critics learn. They have to find out what other commands lead to, before the policy may follow them.", 0, 1_000_000, live=False, group="Start"),
             Setting("learning_rate", "number", 3e-4, "Size of the changes of the policy. If the commands stick to their limits, use less.", 1e-6, 1e-1, group="Learning"),
             Setting("critic_learning_rate", "number", 1e-3, "The same for the critics. They have to be quicker than the policy. If the Q-values run away, use less.", 1e-6, 1e-1, group="Learning"),
             Setting("target_rate", "number", 0.02, "How fast the slow copies of the critics follow. Smaller is steadier.", 1e-4, 1.0, group="Learning"),
@@ -124,7 +125,12 @@ class OffPolicy(Method):
         self.possible = (-math.inf, math.inf)
         self.learning, self.changes = False, 0  # whether the random steps are over; changes of the networks up to now
         self.policy_from = 0  # the policy only learns after this many changes of the critics
+        self.scale_known = True  # False after a start from a policy without critics that fit
         self._new_optimisers()
+
+    @property
+    def resting(self) -> bool:
+        return self.learning and self.changes < self.policy_from
 
     # --- networks ---
 
@@ -269,7 +275,10 @@ class OffPolicy(Method):
             self.learning = True
             if s["normalise"] and self.seen.count == 0:  # stays like this, because the memory outlives every policy
                 self.seen.add(self.memory.data["observations"][: self.memory.count])
+            self.scale_known = False
+        if self.learning and not self.scale_known:
             self._scale_values(self._weighted(self.memory.data["rewards"][: self.memory.count]), 1.0)
+            self.scale_known = True
         if self.learning:
             found |= self._compare(fragments, data, rewards)
             self.optimisers["policy"].param_groups[0]["lr"] = s["learning_rate"]
@@ -360,11 +369,55 @@ class OffPolicy(Method):
     def _start_spread(self) -> None:
         """Exploration small enough not to destroy the copied gait."""
 
+    # --- starting from a policy ---
+
+    @classmethod
+    def more_from(cls, state: dict, policy: Policy) -> dict | None:
+        """Both critics and their slow copies. The file of a policy has only the first critic."""
+        nets = state["nets"]
+        own = [nets[n].numpy() for n in nets if n.startswith("actor.")]
+        has = [a for w, b in policy.layers() for a in (w.T, b)]
+        if len(own) != len(has) or not all(np.array_equal(a, b) for a, b in zip(own, has)):
+            return None
+        return copied({"nets": {n: v for n, v in nets.items() if "critic" in n}, "values": state["values"]} | {n: state[n] for n in ("log_temperature",) if n in state})
+
+    def unfit(self, policy: Policy) -> str:
+        if why := super().unfit(policy) or self._unfit_network(policy):
+            return why
+        return "" if self.HEAD == (policy._spread_head is not None) else f"{self.name} cannot go on with this policy, because it was learned by another method."
+
+    def start_from(self, policy: Policy, exploration: float | None = None, rate: float | None = None, steps: int = 0, more: dict | None = None) -> None:
+        if why := self.unfit(policy):
+            raise ValueError(why)
+        put_numbers(self.nets["actor"], policy.layers())
+        if self.HEAD:
+            put_numbers(self.nets["head"], [policy._spread_head])
+        if self.settings["normalise"]:
+            self.seen.like(policy, max(steps, 20_000))
+        own = self.nets.state_dict()
+        if more and any(own[n].shape != v.shape for n, v in more["nets"].items()):
+            more = None
+        if more:
+            self.nets.load_state_dict(own | more["nets"])
+            self.value_mean, self.value_spread = more["values"]
+        elif policy.critic_activation == self.settings["activation"] and all(put_numbers(self.nets[n], policy.critic_layers()) for n in ("critic 1", "critic 2")):
+            self.value_mean, self.value_spread = policy.value_mean, policy.value_spread
+            with torch.no_grad():  # two equal critics would stay equal, and the lower of both would say nothing
+                for p in self.nets["critic 2"].parameters():
+                    p += 0.05 * p.std(correction=0) * torch.randn(p.shape, generator=self.random)
+        else:
+            self.scale_known = False
+        for name in self.nets:
+            if f"slow {name}" in self.nets and not (more and "critic" in name):
+                self.nets[f"slow {name}"].load_state_dict(self.nets[name].state_dict())
+        self._new_optimisers()
+        self.learning, self.policy_from = True, self.changes + round(self.settings["critics_first"] * self.settings["updates_per_step"])
+
     # --- saving ---
 
     def state(self) -> dict:
         return super().state() | {"nets": {k: v.clone() for k, v in self.nets.state_dict().items()}, "optimisers": {k: copied(o.state_dict()) for k, o in self.optimisers.items()},
-                                  "memory": self.memory.state(), "seen": self.seen.state(), "values": [self.value_mean, self.value_spread], "learning": self.learning, "changes": self.changes, "policy_from": self.policy_from}
+                                  "memory": self.memory.state(), "seen": self.seen.state(), "values": [self.value_mean, self.value_spread], "learning": self.learning, "scale_known": self.scale_known, "changes": self.changes, "policy_from": self.policy_from}
 
     def load(self, state: dict) -> None:
         super().load(state)
@@ -378,6 +431,7 @@ class OffPolicy(Method):
         self.memory.load(state["memory"])
         self.seen.load(state["seen"])
         (self.value_mean, self.value_spread), self.learning, self.changes, self.policy_from = state["values"], state["learning"], state["changes"], state["policy_from"]
+        self.scale_known = state.get("scale_known", True)
 
 
 class SAC(OffPolicy):
@@ -445,6 +499,14 @@ class SAC(OffPolicy):
             self.nets["head"][0].weight.zero_()
             self.nets["head"][0].bias.fill_(math.log(self.settings["spread_after_teacher"]))
             self.log_temperature.fill_(math.log(0.01))
+
+    def start_from(self, policy: Policy, exploration: float | None = None, rate: float | None = None, steps: int = 0, more: dict | None = None) -> None:
+        super().start_from(policy, exploration, rate, steps, more)
+        with torch.no_grad():
+            self.log_temperature.copy_(more["log_temperature"] if more else torch.tensor(math.log(0.01)))
+            if exploration is not None:
+                self.nets["head"][0].weight.zero_()
+                self.nets["head"][0].bias.fill_(math.log(exploration))
 
     def state(self) -> dict:
         return super().state() | {"log_temperature": self.log_temperature.detach().clone()}

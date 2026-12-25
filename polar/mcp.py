@@ -22,7 +22,7 @@ from polar.run.folder import Problem
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 WINDOW = Path.home() / ".polar" / "window.sock"
 ONLY_WINDOW = ("show", "picture")
-WITH_NAME = ("change", "add_loss", "delete", "rename", "test_policy", "test_series")  # these write down who did it
+WITH_NAME = ("change", "add_loss", "delete", "rename", "new_run", "start_after", "test_policy", "test_series")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
@@ -51,7 +51,12 @@ TOOLS = {
     "tasks": _tool("tasks", "The built-in tasks. With a task: what the agent observes, does and gets, which measures there are, and what ends an episode.", {"task": TEXT | {"description": "Name of a built-in task, or the path of a task file in Python."}}),
     "methods": _tool("methods", "The learning methods. With a task: whether they fit it. With a method and a task: its settings with limits, loss terms and metrics, all explained.", {"task": TEXT, "method": TEXT}),
     "new_run": _tool("new_run", "Makes a new run. Whatever is not given gets its standard value, see tasks and methods. It only begins to learn with start.", {
-        "task": TEXT | {"description": "Name of a built-in task, or the path of a task file."},
+        "task": TEXT | {"description": "Name of a built-in task, or the path of a task file. Not needed with \"like\"."},
+        "like": TEXT | {"description": "A run whose settings, loss, rewards, task, simulators, steps and options are taken over. Then give only what shall be different. \"notes\" in the answer says what could not be taken over as it was."},
+        "from_run": TEXT | {"description": "Begin with a policy that this run has learned, instead of a new one. With \"like\" and without this, the run begins as the other one did; an empty text means a new policy."},
+        "from_policy": TEXT | {"description": '"best" if not given, "last", or the number of an update'},
+        "exploration": NUMBER | {"description": "How much it explores at first, if not as much as that policy did: the spread of the commands, or the temperature of a table."},
+        "after": TEXT | {"description": "The run begins by itself when this run has finished, see start_after."},
         "method": TEXT | {"description": "PPO if not given."},
         "name": TEXT | {"description": "A name for the run. Empty: the task with a number."},
         "settings": _object('Settings of the method, such as {"learning_rate": 0.0003}'),
@@ -64,7 +69,10 @@ TOOLS = {
         "options": _object('Options of every run: {"iterations": 125, "test_every": 50, "stop_when_level": true}. settings explains them'),
         "random_starts": WHOLE | {"description": "So many runs that differ only in their random numbers, one after the other. One run alone cannot show what was luck. 1 if not given."},
         "start": SWITCH | {"description": "Start it at once."},
-    }, ("task",), reads=False),
+    }, reads=False),
+    "start_after": _tool("start_after", "Puts a run into the queue: it begins by itself when another run has finished, also if that one is working now. So they never use more simulators than one of them. After a stop or a problem of the first run it goes on waiting. Without \"after\" the run leaves the queue.", {
+        "run": TEXT | {"description": "The run that shall wait."}, "after": TEXT | {"description": "The run it waits for. If others wait for that one already, it comes after them."}, "why": WHY}, ("run",), reads=False),
+    "queue": _tool("queue", "Which runs wait for another one to finish, in the order in which they will begin."),
     "start": _tool("start", "Starts a run, or goes on with a stopped one from where it was.", {"run": RUN}, reads=False),
     "pause": _tool("pause", "Pauses a run. Its simulators stay open.", {"run": RUN}, reads=False),
     "continue": _tool("continue", "Goes on after a pause.", {"run": RUN}, reads=False),

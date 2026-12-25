@@ -22,6 +22,7 @@ class Setting:
     unit: str = ""
     live: bool = True  # may be changed during a run
     group: str = ""  # heading in the form
+    before: Any = None  # what runs did that are older than this setting. None: the same as the standard
 
 
 @dataclass(frozen=True)

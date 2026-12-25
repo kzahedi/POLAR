@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from polar import begin
 from polar.api import Fragment
 from polar.run import changes
 from polar.run.actor import Work
@@ -127,6 +128,8 @@ class Runner:
                 self.crew.close()
             if self.state not in ("problem", "finished"):
                 self.state, self.message = "stopped", ""
+            if (waits := self.config.get("next")) and self.state != "finished":
+                self.message = f"{self.message} {waits} waits until this run has gone on and finished.".strip()
             self.loans = {}
             self.tell(now=True, ended=True)
             self.say(f"{self.state} after {self.update} updates and {self.steps} steps. {self.message}")
@@ -136,20 +139,10 @@ class Runner:
                     request.done({"state": self.state})
                 self.control.close()
             if self.state == "finished" and self.config.get("next"):
-                self._start_next(self.config["next"])
+                begin.start_next(self.folder, self.say)
         return 1 if self.state == "problem" else 0
 
     _answers_at_end: list[Request] = []
-
-    def _start_next(self, name: str) -> None:
-        """The same with other random numbers, one after the other, so that together they do not use more simulators than one."""
-        from polar.commands import Commands
-
-        try:
-            Commands(self.folder.parent).start(name)
-            self.say(f"{name} is next")
-        except Problem as e:
-            self.say(f"{name} should be next, but: {e}")
 
     def _asked_to_stop(self, *_) -> None:
         self.stopping = True
@@ -163,10 +156,13 @@ class Runner:
 
     def _prepare(self) -> None:
         from polar.methods import method
-        from polar.task import describe, load_task
+        from polar.task import describe, load_task, settings_of
 
         c = self.config
         self.task_class = load_task(c["task"]["file"])
+        if (settings := settings_of(self.task_class, c)) != c["task"]["settings"]:  # written down, so that it stays like this
+            c = self.config = c | {"task": c["task"] | {"settings": settings}}
+            write_json(self.folder / "config.json", c)
         self.info = describe(self.task_class, c["task"]["settings"])
         method_class = method(c["method"]["name"])
         if why := method_class.fits(self.info):
@@ -176,7 +172,7 @@ class Runner:
         self.names = [r.name for r in self.info.rewards]
         self.method = method_class(self.info, c["method"]["settings"], c["losses"], c["rewards"], c["seed"])
         self._describe_method()
-        self.goal_copy = int(c["method"]["settings"].get("pretrain_steps") or 0) if self.info.has_teacher else 0
+        self.goal_copy = int(c["method"]["settings"].get("pretrain_steps") or 0) if self.info.has_teacher and not c.get("from") else 0
         self._load()
         self.copied = self.copied or not self.goal_copy
         self._new_policy()
@@ -246,6 +242,8 @@ class Runner:
             if self.new_task_file or names != self.names:
                 self.best = Best()  # the same reward may mean something else now
                 self.pieces, self.fresh = {}, []  # and there may be other rewards than when these steps were taken
+        elif self.config.get("from"):
+            self.say(f"It begins with the policy of {begin.take_over(self.folder, self.config, self.method)}")
         # what came after the last saved state is learned again, so it must not be there twice. It is put aside, not deleted
         aside = Aside(self.folder)
         cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update, aside)
@@ -423,6 +421,8 @@ class Runner:
             self.message = f"The teacher walks ahead: {self._gathered()} of {self.goal_copy} steps"
         elif self.method.problems:
             self.message = "Left out of the loss: " + "; ".join(f"{n} ({why})" for n, why in self.method.problems.items())
+        elif getattr(self.method, "resting", False):
+            self.message = "The policy rests until the critic knows it. It begins to learn after a few updates"
         elif self.crew.crashes:
             self.message = f"Simulators that crashed and were replaced: {self.crew.crashes}"
         else:
@@ -503,6 +503,10 @@ class Runner:
         self.config = config
         if what:
             changes.record(self.folder, config, what, by, why, self.steps, self.update)
+
+    def _do_next(self, r: Request, name: str = "", by: str = "person", why: str = "") -> None:
+        self.config = begin.put_next(self.folder, self.config, name, by, why, {"steps": self.steps, "update": self.update})
+        r.done()
 
     def _do_lend(self, r: Request, pid: int = 0) -> None:
         if len(self.loans) >= self.config["simulators"]:

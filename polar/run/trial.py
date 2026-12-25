@@ -24,12 +24,12 @@ from polar.run.folder import read_json
 
 def trial(folder: Path, policy_file: str, episodes: int, seed: int, given: dict | None = None, tell: Callable[[int], None] = lambda done: None) -> dict:
     from polar.policy import Policy
-    from polar.task import load_task, make_env
+    from polar.task import load_task, make_env, settings_of
 
     config = read_json(folder / "config.json")
     weights = config["rewards"]
     task = load_task(config["task"]["file"])
-    env = make_env(task, config["task"]["settings"], **({"alter": partial(conditions.apply, given=given, ahead=task.ahead)} if given else {}))
+    env = make_env(task, settings_of(task, config), **({"alter": partial(conditions.apply, given=given, ahead=task.ahead)} if given else {}))
     try:
         names = [r.name for r in env.info.rewards]
         policy = None if policy_file == "teacher" else Policy.load(folder / "policies" / policy_file)

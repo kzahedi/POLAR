@@ -126,11 +126,11 @@ def hindrance(runs: Path, folder: Path) -> str:
             lock.free()
     if folder.parent.resolve() == archive_folder(runs):
         return ""
-    return next((_waits(p, folder) for p, c in _group(runs, folder).items() if c.get("next") == folder.name and is_working(p)), "")
+    return next((_waits(p, folder) for p, c in _others(runs, folder).items() if c.get("next") == folder.name and is_working(p)), "")
 
 
 def _waits(first: Path, folder: Path) -> str:
-    return f'"{first.name}" is working and starts "{folder.name}" when it is finished. Stop "{first.name}" first'
+    return f'"{first.name}" is working and starts "{folder.name}" when it is finished. Take "{folder.name}" out of the queue or stop "{first.name}" first'
 
 
 @contextmanager
@@ -149,30 +149,50 @@ def _alone(folder: Path, names: tuple[str, ...] = tuple(BUSY), says: str = "") -
             lock.free()
 
 
-# Several random starts: each run names the one that begins when it is finished
+# The queue and several random starts: a run names in "next" the one that begins when it is finished
 
 
-def _group(runs: Path, without: Path) -> dict[Path, dict]:
-    """The other runs in the list that were made together with this one, with their configs."""
-    group = read_json(without / "config.json").get("group")
-    if not group:
-        return {}
-    return {p: c for p in rundata.runs(runs) if p != without and (c := read_json(p / "config.json")).get("group") == group}
+def _others(runs: Path, without: Path) -> dict[Path, dict]:
+    """The other runs in the list, with their configs."""
+    return {p: read_json(p / "config.json") for p in rundata.runs(runs) if p != without}
 
 
-def _new_order(members: dict[Path, dict]) -> list[tuple[Path, str]]:
-    """By the seeds, as they were made: whose follower has to change, and to which one."""
-    order = sorted(members, key=lambda p: (members[p].get("seed", 0), p.name))
-    follower = zip(order, [p.name for p in order[1:]] + [""])
-    return [(p, name) for p, name in follower if members[p].get("next", "") != name]
+def _new_links(others: dict[Path, dict], source: Path, target: Path | None, config: dict, listed: bool, comes: bool) -> list[tuple[Path, str]]:
+    """Whose follower has to change, and to which one. Who waited for a run that goes away waits for the one before it.
+    A run that comes back finds its place again among its random starts, by the seeds, but does not go back into a queue."""
+    if listed:
+        follower = target.name if comes else config.get("next", "")
+        return [(p, follower) for p, c in others.items() if c.get("next") == source.name]
+    if not comes:
+        return []
+    group = config.get("group")
+    members = {p: c for p, c in others.items() if group and c.get("group") == group} | {target: config}
+    order, names = sorted(members, key=lambda p: (members[p].get("seed", 0), p.name)), {p.name for p in members}
+    behind = next((n for p, c in members.items() if p != target and (n := c.get("next")) and n not in names), "")  # what waits for all of them
+    links = list(zip(order, [p.name for p in order[1:]] + [behind]))
+    if order[0] == target and len(order) > 1:  # who came before all of them starts the new first one
+        links += [(p, target.name) for p, c in others.items() if p not in members and c.get("next") == order[1].name]
+    return [(p, name) for p, name in links if (members.get(p) or others[p]).get("next", "") != name]
+
+
+def _moved(value: Any, source: Path, target: Path) -> Any:
+    """The same settings with the files that the run has in its own folder at their new place. `source` without links, as such files are written."""
+    if isinstance(value, dict):
+        return {k: _moved(v, source, target) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_moved(v, source, target) for v in value]
+    if isinstance(value, str):
+        if value.startswith(f"{source}{os.sep}"):
+            return str(target.resolve() / value[len(str(source)) + 1:])
+    return value
 
 
 def _carry(runs: Path, source: Path, target: Path | None, by: str = "") -> dict:
-    """Moves a run, or puts it into the Trash if there is no target, and lets its random starts follow each other without a gap.
+    """Moves a run, or puts it into the Trash if there is no target, and closes the gap among those that begin one after the other.
     All of it or nothing. Whoever works is asked before anything is touched."""
-    others, config = _group(runs, source), read_json(source / "config.json")
-    comes = target is not None and target.parent == Path(runs)
-    new = _new_order(others | ({target: config} if comes else {}))
+    others, config = _others(runs, source), read_json(source / "config.json")
+    comes, listed = target is not None and target.parent == Path(runs), source.parent.resolve() != archive_folder(runs)
+    new = _new_links(others, source, target, config, listed, comes)
     skipped = {p: name for p, name in new if p != target and others[p].get("next") != source.name and is_working(p)}  # only who would start this very run stands in the way
     new = [(p, name) for p, name in new if p not in skipped]
     held, undo = [], []
@@ -182,6 +202,7 @@ def _carry(runs: Path, source: Path, target: Path | None, by: str = "") -> dict:
         undo.append(lambda: write_json(path, before))
 
     with _alone(source):
+        source_is = source.resolve()  # while it is still there
         try:
             for p, _ in new:
                 if p != target:
@@ -194,6 +215,10 @@ def _carry(runs: Path, source: Path, target: Path | None, by: str = "") -> dict:
                     raise Problem(f'There is already "{target.name}" in {target.parent}')
                 os.rename(source, target)
                 undo.append(lambda: os.rename(target, source))
+                here = _moved(config, source_is, target)
+                if here != config:
+                    write(target / "config.json", config, here)
+                    config = here
             for p, name in new:
                 before = config if p == target else others[p]
                 write(p / "config.json", before, {k: v for k, v in before.items() if k != "next"} | ({"next": name} if name else {}))

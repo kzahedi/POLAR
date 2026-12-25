@@ -360,15 +360,16 @@ def main(arguments: list[str] | None = None) -> int:
     env, loan, code = None, Loan(given.folder), 0
     try:
         from polar.run.folder import read_json
-        from polar.task import load_task, make_env
+        from polar.task import load_task, make_env, settings_of
 
-        task = read_json(given.folder / "config.json")["task"]
+        config = read_json(given.folder / "config.json")
+        task = load_task(config["task"]["file"])
         yars = read_json(given.folder / "task.json").get("uses_yars", True)
         if yars:
             out.say("note", text="Waiting for a simulator of the run")
             borrowed = loan.take()
             out.say("note", text="Borrowed one simulator of the run. The robot starts" if borrowed else "The robot starts")
-        env = make_env(load_task(task["file"]), task.get("settings"), window=yars and not given.no_window)
+        env = make_env(task, settings_of(task, config), window=yars and not given.no_window)
         out.say("ready", dt=1.0 / env.info.steps_per_second, borrowed=bool(loan.number), push=hasattr(env, "push"))
         player = Player(env, given.folder, given.policy, out, given.seed)
         waiting.clear()

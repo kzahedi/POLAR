@@ -71,6 +71,66 @@ def three(c) -> Commands:
     return c
 
 
+# The queue
+
+
+def test_who_waits_for_a_run_follows_it(c):
+    for n in ("one", "two", "three"):
+        c.new_run("pole", name=n, until=1000)
+    c.start_after("two", "one")
+    c.start_after("three", "two")
+    c.rename("two", "deux")
+    assert chain(c) == {"one": "deux", "deux": "three", "three": None}
+    c.archive("deux")
+    assert chain(c) == {"one": "three", "three": None}, "the gap is closed"
+    c.bring_back("deux")
+    assert chain(c) == {"one": "three", "three": None, "deux": None}, "it does not push itself into the queue again"
+    c.delete_run("three")
+    assert chain(c) == {"one": None, "deux": None}
+
+
+def test_random_starts_in_a_queue(three):
+    three.new_run("pole", name="first", until=1000)
+    three.new_run("pole", name="last", until=1000)
+    three.start_after("p seed 1", "first")
+    three.start_after("last", "p seed 3")
+    whole = {"first": "p seed 1", "p seed 1": "p seed 2", "p seed 2": "p seed 3", "p seed 3": "last", "last": None}
+    assert chain(three) == whole
+    for name, then in (("p seed 1", {"first": "p seed 2"}), ("p seed 2", {"p seed 1": "p seed 3"}), ("p seed 3", {"p seed 2": "last"})):
+        three.archive(name)
+        assert chain(three) == {k: v for k, v in (whole | then).items() if k != name}
+        three.bring_back(name)
+        assert chain(three) == whole, "at its place again, and nothing is lost before or behind them"
+
+
+def test_a_working_run_that_starts_it_stands_in_the_way(c):
+    for n in ("one", "two"):
+        c.new_run("pole", name=n, until=1000)
+    c.start_after("two", "one")
+    lock = Lock(c.folder / "one")
+    assert lock.take()
+    try:
+        with pytest.raises(Problem, match='Take "two" out of the queue'):
+            c.archive("two")
+    finally:
+        lock.free()
+    assert chain(c) == {"one": "two", "two": None}
+
+
+def test_its_own_task_file_moves_along(c):
+    c.new_run("pole", name="one")
+    own = c.folder / "one" / "task.py"
+    config = read_json(c.folder / "one" / "config.json")
+    write_json(c.folder / "one" / "config.json", config | {"task": config["task"] | {"file": str(own.resolve())}})
+    c.rename("one", "two")
+    file = lambda folder: Path(read_json(folder / "config.json")["task"]["file"])
+    assert file(c.folder / "two") == (c.folder / "two" / "task.py").resolve()
+    c.archive("two")
+    assert file(manage.archive_folder(c.folder) / "two").is_file()
+    c.bring_back("two")
+    assert file(c.folder / "two").is_file() and c.check("two") is not None
+
+
 # Archive
 
 
@@ -504,7 +564,7 @@ def test_menu_archives_and_brings_back(app, window, c):
     w = window
     assert shown(w) == ["three", "two", "one"] and w.run.name == "three" and w.archive.isHidden()
     entries = menu_of(app, w, "three")
-    assert list(entries) == ["Star", "Note…", "Rename…", "Free up space…", entries and next(n for n in entries if n.startswith("Show")), "Archive", "Move to Trash…"]
+    assert list(entries) == ["New run like this…", "Begin after…", "Star", "Note…", "Rename…", "Free up space…", entries and next(n for n in entries if n.startswith("Show")), "Archive", "Move to Trash…"]
     assert all(e.isEnabled() for e in entries.values())
     choose(app, w, entries["Archive"])
     wait(app, lambda: w.run and w.run.name == "two" and shown(w) == ["two", "one"])  # its neighbour

@@ -78,8 +78,8 @@ class RunList(QListView):
 class RunMenu:
     """Makes the menu and does what is chosen in it. `changed` is called after something has changed on the disk."""
 
-    def __init__(self, window: QWidget, actions: Actions, runs: Path, changed: Callable[[], None]):
-        self.window, self.actions, self.runs, self.changed = window, actions, runs, changed
+    def __init__(self, window: QWidget, actions: Actions, runs: Path, changed: Callable[[], None], like: Callable[[Path], None] | None = None, after: Callable[[Path], None] | None = None):
+        self.window, self.actions, self.runs, self.changed, self.like, self.after = window, actions, runs, changed, like, after
         self.menu: QMenu | None = None
         self.dialog: QDialog | None = None
 
@@ -121,6 +121,10 @@ class RunMenu:
         if archived:
             add("Bring back", lambda: self._do("bring_back", folder, f"{folder.name} is back in the list."), only or why, "Puts it into the list of runs again")
         else:
+            if self.like and self.after:
+                add("New run like this…", lambda: self.like(folder), only, "With everything this run has. You change what shall be different")
+                add("Begin after…", lambda: self.after(folder), only, "Lets this run wait until another one has finished")
+                menu.addSeparator()
             star = marks.get("star", False)
             add("Remove the star" if star else "Star", lambda: self._do("mark", folder, "", star=not star), only, "Starred runs come first in the list")
             add("Note…", lambda: self.note(folder, marks.get("note", "")), only, "What you want to remember about this run")

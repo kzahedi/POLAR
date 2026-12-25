@@ -6,7 +6,7 @@ import html
 import time
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import QListWidget, QWidget
+from PySide6.QtWidgets import QWidget
 
 from polar.check import recorded_text
 from polar.rundata import RunData
@@ -36,7 +36,9 @@ class Watch(QObject):
         self.asked = asked
 
     def task(self, task: str, settings: dict | None = None) -> None:
-        self._ask((task, str(settings)), task=task, task_settings=settings)
+        """The robot of a run that is not made yet, with these settings. May be called as often as one likes."""
+        if (task, str(settings)) != self.asked:
+            self._ask((task, str(settings)), task=task, task_settings=settings)
 
     def _ask(self, asked: tuple, **given) -> None:
         self.asked, self.next = asked, time.monotonic() + AGAIN
@@ -55,18 +57,10 @@ class RobotCheck(QWidget):
         self.setLayout(column(gap=5 if close else 12, margins=(0, 0, 0, 0 if close else 12)))
         self.hide()
 
-    @classmethod
-    def beside(cls, tasks: QListWidget, actions: Actions) -> RobotCheck:
-        """For a list of tasks: always about the robot of the chosen one."""
-        out = cls(actions, close=True)
-
-        def chosen(item, _=None) -> None:
-            out.hide()
-            if item:
-                out.watch.task(item.data(Qt.ItemDataRole.UserRole))
-
-        tasks.currentItemChanged.connect(chosen)
-        return out
+    def forget(self) -> None:
+        """Another robot is coming: an answer about the one before is not shown any more."""
+        self.watch.asked = None
+        self.hide()
 
     def show_found(self, found: dict | str) -> None:
         clear(self.layout())

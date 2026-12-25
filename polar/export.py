@@ -62,10 +62,11 @@ def _steps(p: Policy, config: dict, task: dict) -> list[str]:
     if p.kind == "squashed":
         steps.append("Put the outputs through tanh.")
     steps.append("Cut each action off at -1 and 1.")
-    from polar.task import load_task
+    from polar.task import load_task, settings_of
 
     try:
-        steps += load_task(config["task"]["file"])(config["task"].get("settings")).explain_commands()
+        its = load_task(config["task"]["file"])
+        steps += its(settings_of(its, config)).explain_commands()
     except Exception as e:  # noqa: BLE001 - the rest of the policy is still worth having
         steps.append(f"The task may change the action in its function command, see task.py. It could not be loaded to say more ({type(e).__name__}).")
     return steps + ["Give it to the motors in their units: low + (command + 1) / 2 * (high - low)."]

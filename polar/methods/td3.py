@@ -19,6 +19,10 @@ class TD3(OffPolicy):
     EVERY = 2
 
     @classmethod
+    def exploring_like(cls, policy: Policy, exploration: float | None, settings: dict) -> dict:
+        return {"spread": float(f"{policy.spread.mean() if exploration is None else exploration:.4g}")}
+
+    @classmethod
     def settings_for(cls, info: TaskInfo) -> list[Setting]:
         return super().settings_for(info) + [
             Setting("spread", "number", 0.1, "Exploration: standard deviation of the noise on the commands, in the range -1 to 1.", 0.0, 1.0, group="Exploration"),
