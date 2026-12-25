@@ -137,6 +137,18 @@ def numbers(net: nn.Module) -> list[tuple[np.ndarray, np.ndarray]]:
     return [(m.weight.detach().numpy().T.copy(), m.bias.detach().numpy().copy()) for m in net.modules() if isinstance(m, nn.Linear)]
 
 
+def put_numbers(net: nn.Module, layers: Sequence[tuple[np.ndarray, np.ndarray]]) -> bool:
+    """The other way round. False, and nothing is changed, if the sizes are different."""
+    own = [m for m in net.modules() if isinstance(m, nn.Linear)]
+    if [(m.in_features, m.out_features) for m in own] != [w.shape for w, _ in layers]:
+        return False
+    with torch.no_grad():
+        for m, (w, b) in zip(own, layers):
+            m.weight.copy_(torch.tensor(w.T))
+            m.bias.copy_(torch.tensor(b))
+    return True
+
+
 class Normaliser:
     """Running mean and spread of the observations."""
 
@@ -167,6 +179,12 @@ class Normaliser:
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
         return ((x - self.mean_used.to(x.dtype)) / self.spread_used.to(x.dtype)).clamp(-LIMIT, LIMIT)
 
+    def like(self, policy: Policy, steps: int) -> None:
+        """As the policy sees its inputs. `steps`: how many it has seen; the more, the slower this changes."""
+        self.count, self.mean = steps, torch.tensor(policy.mean_seen, dtype=torch.float64)
+        self.squares = torch.tensor(policy.spread_seen, dtype=torch.float64) ** 2 * steps
+        self._ready()
+
     def state(self) -> dict:
         return {"count": self.count, "mean": self.mean.clone(), "squares": self.squares.clone()}
 
@@ -191,7 +209,7 @@ def network_settings(sizes: str = "64 64", activation: str = "tanh") -> list[Set
 
 def teacher_settings(info: TaskInfo) -> list[Setting]:
     return [
-        Setting("pretrain_steps", "whole", 20000 if info.has_teacher else 0, "Steps of the starting gait that the policy copies before it learns from the reward. 0: it starts from nothing.", 0, 1_000_000, live=False, group="Start"),
+        Setting("pretrain_steps", "whole", 20000 if info.has_teacher else 0, "Steps of the starting gait that the policy copies before it learns from the reward. 0: it starts from nothing, or from the policy of another run.", 0, 1_000_000, live=False, group="Start"),
         Setting("pretrain_epochs", "whole", 50, "How often it goes through these steps while copying. More if the distance to the teacher is still large.", 1, 1000, live=False, group="Start"),
     ]
 
@@ -202,6 +220,7 @@ class Method:
     name = ""
     text = ""
     explore = True
+    KINDS: tuple[str, ...] = ()  # of policies that it makes and can go on with
 
     @classmethod
     def fits(cls, info: TaskInfo) -> str:
@@ -355,6 +374,11 @@ class Method:
     def _total(self, parts: dict[str, torch.Tensor]) -> torch.Tensor:
         return sum((value * self.losses[name]["weight"] for name, value in parts.items()), torch.zeros(()))
 
+    @property
+    def resting(self) -> bool:
+        """Whether only the critic learns at the moment."""
+        return False
+
     # --- experience ---
 
     def _gather(self, fragments: Iterable[Fragment]) -> dict[str, torch.Tensor]:
@@ -410,6 +434,51 @@ class Method:
 
     def pretrain(self, fragments: Sequence[Fragment]) -> dict[str, float]:
         raise ValueError(f"{self.name} cannot copy a teacher.")
+
+    # --- starting from a policy ---
+
+    @classmethod
+    def exploring_like(cls, policy: Policy, exploration: float | None, settings: dict) -> dict:
+        """Settings that have to be different, so that a run which begins with this policy explores as the policy did, or as `exploration` says. ValueError if it cannot be set."""
+        return {}
+
+    @classmethod
+    def more_from(cls, state: dict, policy: Policy) -> dict | None:
+        """What a saved state of this method knows about the policy beyond the file of the policy, if both belong together."""
+        return None
+
+    def unfit(self, policy: Policy) -> str:
+        """Empty, or the reason why this method cannot begin with the policy."""
+        if policy.kind not in self.KINDS:
+            return f"{self.name} cannot go on with this policy, because it was learned by another method."
+        info = self.info
+        pairs = [("inputs", policy.observation_names, [c.name for c in info.observations]), ("actions" if info.discrete else "commands", policy.action_names, [c.name for c in info.actions])]
+        if policy.kind == "table":  # it sees nothing but the state
+            pairs[0] = ("states", policy.state_names, list(info.states))
+        some = lambda names: ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        for what, has, wants in pairs:
+            if has != wants:
+                only, new = [n for n in has if n not in wants], [n for n in wants if n not in has]
+                says = "; ".join(p for p in (f"only the policy has {some(only)}" if only else "", f"only the task has {some(new)}" if new else "") if p)
+                return f"The policy has {len(has)} {what} and this task has {len(wants)}: {says or 'they are the same, but in another order'}."
+        return ""
+
+    def _unfit_network(self, policy: Policy) -> str:
+        s, hidden = self.settings, [w.shape[1] for w, _ in policy.layers()[:-1]]
+        if hidden != layer_sizes(s["policy_layers"]):
+            return f'The network of the policy has the hidden layers {" ".join(map(str, hidden))}, but "policy_layers" is {s["policy_layers"]}.'
+        if policy.activation != s["activation"]:
+            return f'The neurons of the policy use {policy.activation}, but "activation" is {s["activation"]}.'
+        if not s["normalise"] and (policy.mean_seen.any() or (policy.spread_seen != 1).any()):
+            return 'The policy brings its inputs to mean 0 and spread 1, so "normalise" has to be on.'
+        return ""
+
+    def start_from(self, policy: Policy, exploration: float | None = None, rate: float | None = None, steps: int = 0, more: dict | None = None) -> None:
+        """Begins with a policy that another run has learned, instead of a new one. It has to fit, see unfit.
+
+        exploration: instead of that of the policy. rate: the learning rate that the policy was used to. steps: from how many it was learned. more: from more_from.
+        """
+        raise ValueError(f"{self.name} cannot begin with a policy.")
 
     # --- saving ---
 

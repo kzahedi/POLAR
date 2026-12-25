@@ -22,13 +22,13 @@ from typing import Any
 
 import numpy as np
 
-from polar import progress, rundata
+from polar import begin, progress, rundata
 from polar.run import changes
 from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
-NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
+NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back", "plan", "start_after", "queue")
 
 
 def root_folder() -> Path:
@@ -111,7 +111,7 @@ class Commands:
         folder = self.path(run)
         config = read_json(folder / "config.json")
         last = rundata.RunData(folder).metrics[-1:]
-        return _short({"run": folder.name, "folder": str(folder), "task": config["task"]["file"], "method": config["method"]["name"], "until": config.get("until")} | true_status(folder) | {"last": last[0]["values"] if last else {}})
+        return _short({"run": folder.name, "folder": str(folder), "task": config["task"]["file"], "method": config["method"]["name"], "until": config.get("until")} | {k: config[k] for k in ("like", "from", "next") if config.get(k)} | true_status(folder) | {"last": last[0]["values"] if last else {}})
 
     def tasks(self) -> dict:
         from polar.task import tasks
@@ -252,43 +252,49 @@ class Commands:
 
     # -- doing
 
-    def new_run(self, task: str, method: str = "PPO", name: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, task_settings: dict | None = None, simulators: int = 2, seed: int = 1, until: int | None = None, start: bool = False, options: dict | None = None, random_starts: int = 1) -> dict:
-        """Makes the folder of a run. What is not given gets its standard value. `random_starts`: so many runs that differ only in their random numbers, to see what was luck; each begins when the one before is finished."""
+    def new_run(self, task: str = "", method: str = "", name: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, task_settings: dict | None = None, simulators: int | None = None, seed: int | None = None, until: int | None = None, start: bool = False, options: dict | None = None, random_starts: int = 1,
+                like: str = "", from_run: str | None = None, from_policy: str = "", exploration: float | None = None, after: str = "", by: str = "person") -> dict:
+        """Makes the folder of a run. What is not given gets its standard value, or that of the run `like`. `random_starts`: so many runs that differ only in their random numbers, to see what was luck; each begins when the one before is finished.
+
+        from_run, from_policy: begins with this policy ("best", "last" or the number of an update) instead of a new one; exploration as it was there, or `exploration`. after: begins when that run has finished.
+        """
         many = changes.number("random_starts", random_starts, 1, 20, whole=True)
-        task_class, info = self._task(task, task_settings)
-        method_class = self._method(method)
-        if why := method_class.fits(info):
-            raise Problem(f"{method_class.name} does not fit this task: {why}")
-        about = method_class.describe(info)
-        config = {
-            "format": "polar-run", "version": 1, "created": datetime.now().isoformat(timespec="microseconds"),
-            "task": {"file": self._task_file(task), "settings": {s.name: s.standard for s in info.settings}},
-            "method": {"name": method_class.name, "settings": {s["name"]: s["standard"] for s in about["settings"]}},
-            "losses": {t["name"]: {"weight": t["weight"], "on": t["on"]} for t in about["losses"]},
-            "rewards": {t.name: t.weight if t.on else 0.0 for t in info.rewards},
-            "simulators": 2, "seed": changes.number("seed", seed, 0, whole=True), "until": 10_000_000 if info.uses_yars else 1_000_000,
-            "options": {o["name"]: o["standard"] for o in changes.options(info.to_json())},
-        }
+        if exploration is not None and not (from_run or like):
+            raise Problem('"exploration" belongs to the policy of another run. For a new policy it is a setting of the method')
+        if after:
+            begin.can_wait_for(self, after)
+        plan, given = begin.plan(self, task, method, like, from_run, from_policy, task_settings, settings), set(settings or {})
         change = {"settings": settings, "losses": losses, "rewards": rewards, "task": task_settings, "simulators": simulators, "until": until, "options": options}
-        config, _ = changes.apply(config, info.to_json(), about, change, begun=False)
-        info, about = self._check(config)
+        config, _ = changes.apply(plan.config, plan.info.to_json(), plan.about, change, begun=False)
+        config["seed"] = changes.number("seed", config["seed"] if seed is None else seed, 0, whole=True)
+        begin.explore(plan, config, self._method(config["method"]["name"]), exploration, given)
+        info, about = self._check(config, plan.start)
+        if like and not name:
+            name = begin.next_name(config["like"], [p.name for p in self.runs()])
         name = self._name(name, task)
         if many > 1:
             names = [self._name(f"{name} seed {config['seed'] + k}", task) for k in range(many)]
             for k in reversed(range(many)):  # the first one is made last, so that it is the newest
                 more = {"seed": config["seed"] + k, "group": name} | ({"next": names[k + 1]} if k + 1 < many else {})
-                self._make(names[k], config | more | {"created": datetime.now().isoformat(timespec="microseconds")}, task_class, info, about)
+                self._make(names[k], config | more | {"created": datetime.now().isoformat(timespec="microseconds")}, plan, info, about, by)
             name = names[0]
         else:
-            self._make(name, config, task_class, info, about)
-        return self.start(name) if start else self.status(name)
+            self._make(name, config, plan, info, about, by)
+        if after:
+            begin.start_after(self, name, after, by, "")
+        return (self.start(name) if start and not after else self.status(name)) | ({"notes": plan.notes} if plan.notes else {})
 
-    def _make(self, name: str, config: dict, task_class: type, info, about: dict) -> None:
+    def _make(self, name: str, config: dict, plan: begin.Plan, info, about: dict, by: str) -> None:
         folder = self.folder / name
         folder.mkdir(parents=True)
         for part in ("policies", "recordings"):
             (folder / part).mkdir()
-        shutil.copyfile(task_class.file(), folder / "task.py")
+        shutil.copyfile(plan.task_class.file(), folder / "task.py")
+        if plan.own_file:
+            config = config | {"task": config["task"] | {"file": str((folder / "task.py").resolve())}}  # the other run may change its copy
+        if plan.start:
+            plan.start.write(folder)
+        begin.remember(folder, plan, config, by)
         write_json(folder / "task.json", info.to_json())
         write_json(folder / "method.json", about)
         write_json(folder / "status.json", NOT_STARTED | {"simulators": config["simulators"], "time": time.time()})
@@ -304,13 +310,15 @@ class Commands:
             raise Problem(f'There is already a run "{name}"')
         return name
 
-    def _check(self, config: dict) -> tuple:
-        """Builds the method once, which finds whatever does not fit together."""
+    def _check(self, config: dict, start: begin.Start | None = None) -> tuple:
+        """Builds the method once, which finds whatever does not fit together, also with the policy it begins with."""
         info = self._task(config["task"]["file"], config["task"]["settings"])[1]
         try:
             built = self._method(config["method"]["name"])(info, config["method"]["settings"], config["losses"], config["rewards"], config["seed"])
         except ValueError as e:
             raise Problem(str(e)) from None
+        if start and (why := built.unfit(start.policy)):
+            raise Problem(f"The run cannot begin with the policy of {start.name}. {why}")
         return info, built.description()
 
     def start(self, run: str = "") -> dict:
@@ -379,7 +387,7 @@ class Commands:
         begun = (folder / "state.pt").exists()
         new, what = changes.apply(config, task, method, change, begun)
         if set(change) & {"settings", "losses", "task"}:
-            info, about = self._check(new)
+            info, about = self._check(new, None if begun else begin.start_of(folder, new))
             if begun and not changes.same_shape(plain(info.to_json()), task):
                 raise Problem(changes.OTHER_SHAPE)
             write_json(folder / "task.json", info.to_json())
@@ -411,6 +419,18 @@ class Commands:
             status = true_status(folder)
             append(folder / "changes.jsonl", [{"time": time.time(), "steps": status["steps"], "update": status["update"], "by": by, "what": {f"deleted/{what}": [len(files), len(files) - len(gone)]}} | ({"why": why} if why else {})])
         return {"run": folder.name, "deleted": len(gone), "left": len(files) - len(gone), "megabytes": round(sum(sizes[p] for p in gone) / 1e6, 1)}
+
+    def plan(self, task: str = "", method: str = "", like: str = "", from_run: str | None = None, from_policy: str = "", task_settings: dict | None = None) -> dict:
+        """What new_run would make from this, with everything that can be set. Makes nothing."""
+        return begin.describe(begin.plan(self, task, method, like, from_run, from_policy, task_settings), [p.name for p in self.runs()])
+
+    def start_after(self, run: str, after: str = "", by: str = "person", why: str = "") -> dict:
+        """The run begins by itself when the run `after` has finished, also while that one works. If others wait for it already, it comes after them. Empty: it does not wait any more."""
+        return begin.start_after(self, run, after, by, why)
+
+    def queue(self) -> dict:
+        """Which run waits for which, in the order in which they will begin."""
+        return {"queue": begin.queue(self.runs())}
 
     def add_loss(self, file: str, run: str = "", weight: float | None = None, by: str = "person", why: str = "") -> dict:
         """A loss term of your own: a Python file with `def loss(batch): ...`. The same file again loads it anew."""
