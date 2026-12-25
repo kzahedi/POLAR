@@ -170,14 +170,25 @@ class ComparePanel(QWidget):
         for part in (16, text("How they do now", "heading"), self.now_head, self.now, 16, text("What was set differently", "heading"), self.same, self.different):
             inner.addSpacing(part) if isinstance(part, int) else inner.addWidget(part)
         inner.addStretch(1)
-        bar = row(self.which_metric, self.axis, self.smooth, None, gap=theme.GAP)
-        bar.setContentsMargins(24, 12, 24, 10)
+        self.first, self.second = row(self.which_metric, self.axis, self.smooth, None, gap=theme.GAP), row(None, gap=theme.GAP)
+        bar = column(self.first, self.second, gap=0, margins=(24, 12, 24, 10))
         side = column(text("Runs", "strong"), self.joined, self.list, self.count, gap=8, margins=(24, 18, 0, 16))
         right = column(bar, page, gap=0)
         both = row(gap=0)
         both.addLayout(side)
         both.addLayout(right, 1)
         self.setLayout(both)
+
+    def resizeEvent(self, event) -> None:
+        """In a small window the list is narrower, and what does not fit beside the axis goes below it."""
+        super().resizeEvent(event)
+        small = self.width() < 860
+        self.list.setFixedWidth(150 if small else 210)
+        wanted = self.second if small else self.first
+        if wanted.indexOf(self.smooth) < 0:
+            (self.first if small else self.second).removeWidget(self.smooth)
+            wanted.insertWidget(wanted.count() - 1, self.smooth)
+            self.second.setContentsMargins(0, 8 if small else 0, 0, 0)
 
     def show_run(self, run: RunData | None) -> None:
         self.run = run
