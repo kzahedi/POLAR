@@ -1,0 +1,277 @@
+"""Svenja, a simulated ant with six legs and 24 joints, learns to walk like a real one: long, even steps, feet that stand still on the ground, and a calm body."""
+
+from math import cos, exp, hypot, pi, radians, sin
+from pathlib import Path
+
+import numpy as np
+
+from polar.api import Setting
+from polar.task import Clock, Command, Task, end, measure, observation, reward
+from polar.tasks.svenja.gait import FEET, TRIPODS, Gait
+
+PAIRS = ("front", "centre", "rear")
+GROUP = tuple(0 if i in TRIPODS[0] else 1 for i in range(6))  # to which tripod each foot belongs
+
+
+class Svenja(Task):
+    """An ant with 24 joints walks straight on. She starts with a simple tripod rhythm, or from nothing, and shall learn long steps with feet that do not slide."""
+
+    name = "Svenja walks"
+    robot = "svenja.json"
+    discount = 0.99
+    settings = (
+        Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
+        Setting("rhythm", "number", 4.4, "Time for one step of each leg. The clock she sees, the starting gait and the reward for the tripod follow it", 1, 12, unit="s", live=False),
+        Setting("top_speed", "number", 0.45, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False),
+        Setting("smoothing", "number", 0.16, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False),
+        Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
+    )
+    # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
+    observe = ("sensor *", "contact binary *", Command("*"), Clock("rhythm"))
+
+    # The starting gait, for front, centre and rear legs. Everything in -1..1, the range of each joint.
+    middle = (-0.06, 0.01, 0.19)  # where the hip swings around; more is further forward
+    swing = (0.32, 0.55, 0.49)  # how far it swings to each side
+    stand = (0.24, 0.03, 0.24)  # the hip's push down on the ground
+    lift = (0.35, 0.67, 0.53)  # how much less of it in the swing
+    knee = (-0.12, -0.1, 0.35)
+    ankle = (-0.46, 0.23, -0.04)
+    early = -0.01  # by how much of a round the lift comes before the hip swings forward
+
+    def prepare(self) -> None:
+        self._x, self._y, self._z = self.find("xyz position main *")
+        self._pitch, self._roll, self._yaw = self.find("xyz orientation main *")
+        self._speeds = self.find("velocity main *")
+        self._contacts = np.concatenate([self.find(f"contact binary {f} tarsus") for f in FEET])
+        self._places = np.concatenate([self.find(f"foot {f} *") for f in FEET])
+        self._turns = np.concatenate([self.find(f"turn {f} *") for f in FEET])
+        self._body = np.concatenate([self.find(f"{p} contact") for p in ("head", "main", "rear")])
+        self._joints = self.find("sensor *")
+        names = [v.name for v in self._motor_values]
+        self._motors = [[names.index(f"{f} {j}") for f in FEET] for j in ("Fe-Ma 2", "Fe-Ma 1", "Fe-Ti", "Ti-Ta")]
+        self._share = 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
+        self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second)
+
+    def begin(self) -> None:
+        self.phase = self.rng.random()
+        pose = np.clip(self.teacher() + self.rng.normal(0, self.start_noise, len(self._motor_values)), -1, 1)
+        for _ in range(40):  # she is dropped from a little above the ground and takes her pose
+            self.drive(pose)
+        self.half_way = self.commands
+        s = self.sensors
+        self.gait.begin(s[self._y], *self._feet())
+        self.x0, self.y0 = s[self._x], s[self._y]
+        self.pace = self.aside = 0.0  # m/s forward and sideways, without the quick ups and downs
+        self.touched = 0
+        self.tilt = (s[self._pitch], s[self._roll])
+        self.angles = self.before = s[self._joints]
+        self._read()
+
+    def command(self, action: np.ndarray) -> np.ndarray:
+        # Twice in a row, each with half of the time. That takes out twice as much trembling as once for the same delay.
+        self.half_way = self.half_way + self._share * (action - self.half_way)
+        return self.commands + self._share * (self.half_way - self.commands)
+
+    def _feet(self) -> tuple[list[bool], np.ndarray, np.ndarray]:
+        s = self.sensors
+        return (s[self._contacts] > 0.5).tolist(), s[self._places].reshape(6, 3), s[self._turns].reshape(6, 3)
+
+    def _read(self) -> None:
+        s = self.sensors
+        self.x, self.y, self.z = s[self._x], s[self._y], s[self._z]
+        self.pitch, self.roll, self.yaw = s[self._pitch], s[self._roll], s[self._yaw]
+        self.vx, self.vy, self.vz = s[self._speeds].tolist()
+
+    def after_step(self) -> None:
+        self.tilt = (self.pitch, self.roll)
+        self._read()
+        self.gait.step(self.y, *self._feet())
+        self.pace += 0.04 * (self.vy - self.pace)  # about half a second
+        self.aside += 0.04 * (self.vx - self.aside)
+        angles = self.sensors[self._joints]
+        self.jerk = float(np.abs(angles - 2 * self.angles + self.before).mean()) * self.steps_per_second
+        self.before, self.angles = self.angles, angles
+        self.touched += bool(self.sensors[self._body].any())
+
+    # ---- What she feels besides joints, feet and clock
+
+    @observation(-20, 20, "degrees")
+    def tilt_forward(self) -> float:
+        return self.pitch
+
+    @observation(-20, 20, "degrees")
+    def tilt_sideways(self) -> float:
+        return self.roll
+
+    @observation(-60, 60, "degrees")
+    def turned(self) -> float:
+        return self.yaw
+
+    @observation(-1, 1, "m/s")
+    def speed_forward(self) -> float:
+        a = radians(self.yaw)
+        return self.vy * cos(a) - self.vx * sin(a)
+
+    @observation(-1, 1, "m/s")
+    def speed_sideways(self) -> float:
+        a = radians(self.yaw)
+        return self.vx * cos(a) + self.vy * sin(a)
+
+    @observation(0.5, 1.5, "m")
+    def height(self) -> float:
+        return self.z
+
+    # ---- Reward: every part is about 0 to 1 in each step, those with a negative weight are costs
+
+    @reward(1.0)
+    def forward(self) -> float:
+        """Speed straight on, 1 at the top speed. Faster brings nothing more, and from a third above it less again. Backwards is below 0."""
+        v = self.vy / self.top_speed
+        return max(-1.0, min(1.0, v) - max(0.0, v - 1.33))
+
+    @reward(-0.6)
+    def sliding_feet(self) -> float:
+        """Sliding of the feet on the ground compared with the speed of the body, half the average, half the worst foot. 0.5 if a foot slides half as fast as the body, never more than 1."""
+        # Whoever is within 1 cm of the ground counts as standing, so trembling or hovering feet do not get around it.
+        # Standing still slides nothing, but then "forward" is missing.
+        g, against = self.gait, max(0.2, self.pace)
+        slides = [v / (v + 0.5 * against) for v, now, h in zip(g.slide.tolist(), g.now, g.bottom.tolist()) if now or h < 0.01]
+        return (sum(slides) / len(slides) + max(slides)) / 2 if slides else 0.0
+
+    @reward(-0.3)
+    def dragged_feet(self) -> float:
+        """Feet that move forward low over the ground. Costs nothing from 10 cm on."""
+        g = self.gait
+        moves = zip(g.slide.tolist(), g.bottom.tolist())
+        return sum(min(1.0, v / self.top_speed) * min(1.0, max(0.0, 1 - h / 0.1)) for v, h in moves) / 6
+
+    @reward(0.4)
+    def tripod_rhythm(self) -> float:
+        """How well the feet stand and swing in two groups of three, in time with her clock. Counts only as far as she walks."""
+        # Standing still or stamping on the spot brings nothing. Holding one leg up all the time loses its share,
+        # and feet that tremble count as neither standing nor swinging.
+        p = self.turn(self.rhythm)
+        right = sum(self.gait.steady(i) == (-1 if self._swings(p + 0.5 * k) else 1) for i, k in enumerate(GROUP)) / 6
+        return max(0.0, 2 * right - 1) * min(1.0, max(0.0, self.pace / 0.3))
+
+    @staticmethod
+    def _swings(p: float) -> bool:
+        """Each leg shall be in the air for 0.4 of the time, in the middle of the first half of its round."""
+        return 0.05 < p % 1 < 0.45
+
+    @reward(-0.2)
+    def rocking_body(self) -> float:
+        """How fast the body tilts and moves up and down."""
+        tilting = hypot(self.pitch - self.tilt[0], self.roll - self.tilt[1]) * self.steps_per_second
+        return min(1.0, tilting / 40 + abs(self.vz) / 0.6)
+
+    @reward(-0.1)
+    def jerky_joints(self) -> float:
+        """Sudden changes of the speed of the joints."""
+        return min(1.0, self.jerk / 0.3)
+
+    @reward(-0.3)
+    def off_course(self) -> float:
+        """Turned away from straight on, or drifting sideways."""
+        return min(1.0, abs(self.yaw) / 30) / 2 + min(1.0, abs(self.aside) / 0.2) / 2
+
+    @reward(0.2)
+    def upright(self) -> float:
+        """Body level and at its usual height. Small, but it keeps falling from ever being worth it."""
+        return max(0.0, 1 - abs(self.z - 1.05) / 0.4) * max(0.0, 1 - hypot(self.pitch, self.roll) / 30)
+
+    @reward(-50)
+    def failed(self) -> float:
+        """1 in the step in which she falls, turns round or walks backwards."""
+        return float(self.fell() or self.turned_round() or self.walked_backwards())
+
+    # ---- End of an episode
+
+    @end
+    def fell(self) -> bool:
+        return abs(self.pitch) > 45 or abs(self.roll) > 45 or self.touched > 50
+
+    @end
+    def turned_round(self) -> bool:
+        return abs(self.yaw) > 60
+
+    @end
+    def walked_backwards(self) -> bool:
+        return self.y - self.y0 < -0.5
+
+    # ---- Measures, with the values of a real ant (Wahl, Pfeffer and Wittlinger 2015) or our own goals
+
+    @measure(0, 3, "m", goal=(2.2, None), name="Step length")
+    def step_length(self) -> float:
+        """How far the body moves from one landing of a foot to the next. A real ant of her size would take about 3 m."""
+        return self.gait.step_length()
+
+    @measure(0, 1.2, goal=(None, 0.2), name="Slipping")
+    def slipping(self) -> float:
+        """How fast standing feet slide, compared with the speed of the body."""
+        return self.gait.slipping()
+
+    @measure(0.2, 0.9, goal=(0.5, None), name="Feet on the ground")
+    def ground(self) -> float:
+        """Share of the time that a foot stands. More than half in a walking ant."""
+        return self.gait.ground()
+
+    @measure(0, 1, goal=(0.5, 0.85), name="Tripod")
+    def tripod(self) -> float:
+        """How well three legs swing together. Real ants reach 0.5 to 0.85."""
+        return self.gait.tripod()
+
+    @measure(0, 1, goal=(None, 0.1), name="Unevenness")
+    def uneven(self) -> float:
+        """How much times and lengths of the steps vary."""
+        return self.gait.uneven()
+
+    @measure(0, 0.5, "m", goal=(0.15, None), name="Lift of the feet")
+    def lift_height(self) -> float:
+        """How high the lowest point of a foot comes in a step."""
+        return self.gait.lift()
+
+    @measure(0, 0.8, "m/s", goal=(0.35, None), name="Speed")
+    def speed(self) -> float:
+        """Speed straight on, without the first 2 s"""
+        return self.gait.speed()
+
+    @measure(0, 20, "s", name="Time walked")
+    def time_walked(self) -> float:
+        """How long the episode took"""
+        return self.time
+
+    @measure(0, 1.5, goal=(None, 0.2), name="Slipping front")
+    def slipping_front(self) -> float:
+        """Slipping of the front feet"""
+        return self.gait.slipping(0)
+
+    @measure(0, 1.5, goal=(None, 0.2), name="Slipping middle")
+    def slipping_middle(self) -> float:
+        """Slipping of the middle feet"""
+        return self.gait.slipping(1)
+
+    @measure(0, 1.5, goal=(None, 0.2), name="Slipping hind")
+    def slipping_hind(self) -> float:
+        """Slipping of the hind feet"""
+        return self.gait.slipping(2)
+
+    # ---- The starting gait
+
+    def teacher(self) -> np.ndarray:
+        """Two groups of three legs take turns. The hip swings to and fro and lifts the leg on its way forward; knee and ankle keep still."""
+        out = np.zeros(len(self._motor_values))
+        p = 2 * pi * (self.turn(self.rhythm) + self.smoothing / self.rhythm)  # a little ahead, as the muscles follow later
+        for i in range(6):
+            a, k = p + pi * GROUP[i], i // 2
+            hip, down, knee, ankle = (m[i] for m in self._motors)
+            out[hip] = self.middle[k] - self.swing[k] * cos(a)
+            out[down] = self.stand[k] - self.lift[k] * max(0.0, sin(a + 2 * pi * self.early))
+            out[knee], out[ankle] = self.knee[k], self.ankle[k]
+        return np.clip(out, -1, 1)
+
+    def more_signals(self) -> dict[str, float]:
+        g = self.gait
+        out = {f"slide {f}": v for f, v in zip(FEET, g.slide.tolist())}  # m/s
+        out |= {f"lowest point {f}": h for f, h in zip(FEET, g.bottom.tolist())}  # m
+        return out | {f"starting gait {v.name}": a for v, a in zip(self._motor_values, self.teacher().tolist())}

@@ -1,0 +1,105 @@
+"""Svenja: her measures on an invented perfect walk, her files, and, if YARS is there, a real one."""
+
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from polar.task import describe, load_task, make_env
+from polar.tasks.svenja.gait import TRIPODS, Gait, corners, turned
+
+HERE = Path(__file__).parents[1] / "polar" / "tasks" / "svenja"
+
+
+def walk(slide: float = 0.0, seconds: float = 20, speed: float = 0.4, period: float = 5.0, stands: float = 0.6) -> Gait:
+    """Feet that stand still (or slide with a share of the body speed) and swing in two groups of three."""
+    g, rate = Gait(HERE / "meshes", 50), 50
+    places = np.zeros((6, 3))
+    sole = -np.array([s[:, 2].min() for s in g.shapes])  # the middle of a foot is this far above its lowest point
+    for n in range(round(seconds * rate) + 1):
+        contact = []
+        for i in range(6):
+            p = (n / rate / period + (0.5 if i in TRIPODS[1] else 0)) % 1
+            down = p < stands
+            places[i, 1] += (slide * speed if down else speed * (1 - slide * stands) / (1 - stands)) / rate
+            places[i, 2] = sole[i] + (0 if down else 0.2 * np.sin(np.pi * (p - stands) / (1 - stands)))
+            contact.append(down)
+        if n == 0:
+            g.begin(0.0, contact, places, np.zeros((6, 3)))
+        else:
+            g.step(n / rate * speed, contact, places, np.zeros((6, 3)))
+    return g
+
+
+def test_a_perfect_walk_has_perfect_measures():
+    g = walk()
+    assert g.slipping() == pytest.approx(0, abs=1e-9)
+    assert g.speed() == pytest.approx(0.4, abs=0.001) and g.step_length() == pytest.approx(2.0, abs=0.02)
+    assert g.ground() == pytest.approx(0.6, abs=0.02) and g.tripod() == pytest.approx(1)
+    assert g.uneven() < 0.8 and g.lift() == pytest.approx(0.2, abs=0.01)
+
+
+def test_sliding_is_compared_with_the_real_speed():
+    for speed in (0.3, 0.9):  # also above the 0.5 m/s where the older measure stopped
+        g = walk(slide=0.4, speed=speed)
+        assert g.slipping() == pytest.approx(0.4, rel=0.03)
+        assert [g.slipping(k) for k in range(3)] == pytest.approx([0.4] * 3, rel=0.03)
+
+
+def test_few_points_of_a_foot_find_the_same_lowest_point():
+    g = np.random.default_rng(0)
+    for pair in "FCR":
+        file = HERE / "meshes" / f"Tarsus_{pair}_L.ply"
+        lines = file.read_text().splitlines()
+        first = lines.index("end_header") + 1
+        every = np.array([[float(x) for x in line.split()[:3]] for line in lines[first : first + int(next(x for x in lines if "element vertex" in x).split()[2])]])
+        few = corners(file)
+        assert len(few) < 100 < len(every)
+        turns = np.stack([g.uniform(-45, 45, 300), g.uniform(-45, 45, 300), g.uniform(-180, 180, 300)], 1)
+        for m in turned(turns):
+            assert (few @ m[2]).min() - (every @ m[2]).min() < 0.0005  # half a millimetre
+
+
+def test_the_robot_comes_with_all_its_files():
+    robot = json.loads((HERE / "svenja.json").read_text())["yars"]["robots"][0]["robot"]
+    for part in robot["body"]["ply"]:
+        assert not Path(part["filename"]).is_absolute() and (HERE / part["filename"]).is_file()
+        assert (HERE / "meshes" / part["visualisation"]["mesh_name"]).is_file()
+
+
+def test_describes_herself_without_yars(monkeypatch):
+    monkeypatch.setenv("POLAR_YARS", "/nothing")
+    info = describe(load_task("svenja"), {"seconds": 12})
+    names = [o.name for o in info.observations]
+    assert len(info.actions) == 24 and not info.discrete and info.has_teacher and info.uses_yars
+    assert len(names) == 62 and {"front left Fe-Ma 1", "command rear right Ti-Ta", "contact binary rear right tarsus", "clock sine", "speed forward"} <= set(names)
+    assert info.max_steps == 600 and info.steps_per_second == 50
+    assert info.actions[0].unit == "degrees" and (info.actions[1].low, info.actions[1].high) == (-45, 35)
+
+
+@pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
+def test_walks_with_the_starting_gait():
+    env = make_env(load_task("svenja"))
+    try:
+        first = env.reset(4)
+        signals = env.signals()
+        assert -45 <= signals["front left Fe-Ma 2"] <= 35 and 0.8 < signals["height"] < 1.3
+        s, paid = None, np.zeros(len(env.info.rewards))
+        while not (s and (s.ended or s.timeout)):
+            s = env.step(env.teacher())
+            paid += s.rewards
+            assert np.isfinite(s.observation).all() and np.abs(s.observation).max() <= 5
+        m, weights = env.measures(), np.array([r.weight for r in env.info.rewards])
+        assert s.timeout and not s.ended
+        assert 0.3 < m["Speed"] < 0.5 and m["Step length"] > 1.3 and m["Slipping"] < 0.9 and m["Tripod"] > 0.5
+        assert set(m) == {x.name for x in env.info.measures}
+        walking = paid @ weights
+        assert np.array_equal(env.reset(4), first), "the same seed must give the same start"
+        pose, paid = env.teacher(), paid * 0
+        for _ in range(300):
+            paid += env.step(pose).rewards
+        assert walking / 1000 > paid @ weights / 300 + 0.1, "walking must be worth more than standing still"
+    finally:
+        env.close()
