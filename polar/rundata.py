@@ -28,7 +28,8 @@ class Lines:
             return []
         end = data.rfind(b"\n") + 1
         self.at += end
-        return [json.loads(line) for line in data[:end].splitlines() if line.strip()]
+        lines = [line for line in data[:end].splitlines() if line.strip()]
+        return json.loads(b"[" + b",".join(lines) + b"]")  # at once, so that all lines share their names; each with its own takes half as much memory again
 
 
 class RunData:
@@ -43,7 +44,8 @@ class RunData:
         self.metrics: list[dict] = []
         self.episodes: list[dict] = []
         self.changes: list[dict] = []
-        self._files = {n: Lines(self.folder / f"{n}.jsonl") for n in ("metrics", "episodes", "changes")}
+        self.tests: list[dict] = []  # without exploration, every now and then
+        self._files = {n: Lines(self.folder / f"{n}.jsonl") for n in ("metrics", "episodes", "changes", "tests")}
         self.refresh()
 
     @property

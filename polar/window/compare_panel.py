@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QListWidget, QListWidgetIt
 
 from polar.rundata import RunData, runs
 from polar.window import theme, words
-from polar.window.columns import columns, smooth
+from polar.window.columns import TEST, columns, smooth
 from polar.window.learn_panel import SMOOTH
 from polar.window.plots import Picture, Plot, Series, range_text
 from polar.window.task_panel import LATELY, reached
@@ -32,6 +32,14 @@ def _dot(colour: str) -> QIcon:
     p.end()
     picture.setDevicePixelRatio(2)
     return QIcon(picture)
+
+
+def _group(folder: Path) -> str:
+    """Runs that were made together with several random starts have the same."""
+    try:
+        return json.loads((folder / "config.json").read_text()).get("group", "")
+    except (OSError, ValueError):
+        return ""
 
 
 def settings_of(run: RunData) -> dict[str, str]:
@@ -140,7 +148,11 @@ class ComparePanel(QWidget):
             if run.folder not in self.colours and len(self.colours) < MOST:
                 self._give_colour(run.folder)
             if not self.touched and self.folder:  # at first: the newest other run of the same task
-                other = next((p for p in runs(self.folder) if p != run.folder and self._same_task(p)), None)
+                group = run.config.get("group")
+                alike = [p for p in reversed(runs(self.folder)) if group and p != run.folder and _group(p) == group]
+                for p in alike:
+                    self._show(p)
+                other = None if alike else next((p for p in runs(self.folder) if p != run.folder and self._same_task(p)), None)
                 if other:
                     self._show(other)
         self.refresh()
@@ -221,7 +233,7 @@ class ComparePanel(QWidget):
 
     def _draw(self, new_metric: bool = False) -> None:
         shown = self._shown()
-        names = list(dict.fromkeys(n for run, _ in shown for n in ("return", *sorted(columns(run).metrics.columns, key=str.lower)) if n not in ("steps", "update", "time")))
+        names = list(dict.fromkeys(n for run, _ in shown for n in ("return", *sorted(columns(run).names, key=str.lower))))
         if names != [self.metric.itemData(i) for i in range(self.metric.count())]:
             kept = self.metric.currentData() or "return"
             self.metric.blockSignals(True)
@@ -238,7 +250,7 @@ class ComparePanel(QWidget):
         series, right = [], 0.0
         for run, colour in shown:
             x, y = columns(run).curve(metric, axis)
-            series.append(Series(run.name, colour, x, smooth(y, width)))
+            series.append(Series(run.name, colour, x, y if metric.startswith(TEST) else smooth(y, width)))
             right = max(right, float(x[-1]) if len(x) else 0.0)
         self.plot.draw(Picture(series, axis=axis, whole=(0.0, right or 1.0)), self.view)
         self._tables(shown)
@@ -248,7 +260,7 @@ class ComparePanel(QWidget):
         goal, usual, unit, says = (None, None), (None, None), "", ""
         for run, _ in shown[:1]:
             for m in run.task.get("measures", []):
-                if metric == f"measure: {m['name']}":
+                if metric.removeprefix(TEST) == f"measure: {m['name']}":
                     goal, unit, says = tuple(m.get("goal") or goal), m.get("unit", ""), m.get("text", "")
             for m in run.method.get("metrics", []):
                 if metric == m["name"]:

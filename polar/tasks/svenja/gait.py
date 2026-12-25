@@ -56,6 +56,8 @@ class Gait:
         self.on_ground = [0] * 6
         self.times: list[list[float]] = [[] for _ in FEET]
         self.lengths: list[list[float]] = [[] for _ in FEET]
+        self.landings: list[list[float]] = [[] for _ in FEET]
+        self.liftings: list[list[float]] = [[] for _ in FEET]
         self.lifts, self.lifted = 0.0, 0
         self.slid, self.passed = 0.0, 0.0
         self.pair_slid, self.pair_passed = [0.0] * 3, [0.0] * 3
@@ -96,6 +98,9 @@ class Gait:
                         self.times[i].append(t - self.landed_at[i])
                         self.lengths[i].append(y - self.landed[i])
                     if counts:
+                        self.landings[i].append(t)
+                        if self.since[i] > WARM:
+                            self.liftings[i].append(self.since[i])
                         self.lifts += self.high[i]
                         self.lifted += 1
                     self.landed_at[i], self.landed[i] = t, y
@@ -148,6 +153,21 @@ class Gait:
     def step_length(self) -> float:
         """The mean of all feet. A foot without a whole step counts as 0."""
         return sum(sum(a) / len(a) if a else 0.0 for a in self.lengths) / 6
+
+    def after_middle(self, pair: int, lifting: bool = False) -> float:
+        """How much later than the middle foot of the same tripod a front (0) or hind (2) foot lands or lifts, as a share of the time of a step. Below 0 is earlier; nan without steps."""
+        of, late = self.liftings if lifting else self.landings, []
+        rounds = [x for a in self.times for x in a]
+        if not rounds:
+            return float("nan")
+        whole = sum(rounds) / len(rounds)
+        for legs in TRIPODS:
+            foot, middle = next(i for i in legs if i // 2 == pair), next(i for i in legs if i // 2 == 1)
+            for t in of[foot]:
+                near = min((t - m for m in of[middle]), key=abs, default=whole)
+                if abs(near) < whole / 2:
+                    late.append(near / whole)
+        return sum(late) / len(late) if late else float("nan")
 
     def ground(self) -> float:
         return sum(self.on_ground) / 6 / max(1, self.counted)

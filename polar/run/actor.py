@@ -69,7 +69,7 @@ class Actor:
         self.policy = w.policy or self.policy
         rng = np.random.default_rng(w.seed)
         if forget := getattr(self.policy, "forget", None):
-            forget()  # a piece depends on its number only, not on who did the one before
+            forget()  # the chance in a piece depends on its number only. The robot goes on from where this simulator left it
         if w.teacher != self.by_teacher:
             self.observation, self.by_teacher = None, w.teacher
         rows, episodes = [], []
@@ -151,7 +151,7 @@ def _end_with_parent() -> None:
     os.killpg(os.getpgrp(), signal.SIGKILL)  # it hangs: everything that belongs to it
 
 
-def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: str) -> None:
+def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: str, iterations: int = 0) -> None:
     """The actor process."""
     os.setpgrp()  # so that the learner can end this process with everything it started
 
@@ -166,7 +166,7 @@ def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: s
     try:
         from polar.task import load_task, make_env
 
-        env = make_env(load_task(task), settings)
+        env = make_env(load_task(task), settings, iterations=iterations)
         if [c.name for c in env.info.observations] != [c.name for c in info.observations]:
             raise ValueError("The observations of the simulator are not those of the task")
         actor = Actor(env, number, Path(folder))

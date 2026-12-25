@@ -150,7 +150,7 @@ def change_text(what: dict) -> str:
         head, _, rest = path.partition("/")
         if not rest:
             head, rest = "", head
-        kind = {"rewards": "reward ", "losses": "loss ", "settings": "", "method": "", "task": "task "}.get(head, head + " " if head else "")
+        kind = {"rewards": "reward ", "losses": "loss ", "settings": "", "method": "", "task": "task ", "options": ""}.get(head, head + " " if head else "")
         old, new = pair if isinstance(pair, (list, tuple)) and len(pair) == 2 else (None, pair)
         rest = rest.removesuffix("/weight").replace("/on", " switched").replace("/", " ")
         text = f"{kind}{plain(rest)} " + (f"{exact(old)} → {exact(new)}" if old is not None else exact(new))

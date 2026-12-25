@@ -17,6 +17,9 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Live:** the policy controls the robot while you watch its neurons. Disturb it, switch off a sensor, hold a value.
 - **Symmetry:** if a robot is its own mirror image, left and right can share their weights. That halves what has to be learned.
 - **Several simulators at once**, and their number can be changed during a run.
+- **Tests without exploration:** a run tests its policy by itself every so many updates, always from the same starts, and shows the results as a second curve. The best policy is chosen by these tests.
+- **Levelled off:** POLAR says when the return has stopped growing. If you like, the run ends then.
+- **Several random starts:** the same run several times with other random numbers, one after the other, to see what was luck.
 - **MCP:** Claude and other assistants can use everything the window can.
 
 ![The Policy tab: one neuron of the critic with everything it listens to](doc/pictures/policy.png)
@@ -55,6 +58,8 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 ```sh
 .venv/bin/polar new svenja --method PPO --simulators 2 --start
 ```
+
+While she learns, YARS goes over her joints and contacts 125 times in each step instead of 250 as in her file. That takes a bit more than half of the time, and she walks nearly the same. Tests, videos and Live always use 250. It is the option `iterations` of a run; 0 is the number of the file.
 
 Use a YARS from 25 December 2026 or later (`e88f5cfb`). Older ones lack `damping`, which makes joints driven by torques hold like muscles, and she looks different there.
 

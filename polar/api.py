@@ -84,6 +84,7 @@ class TaskInfo:
     settings: tuple[Setting, ...] = ()  # of the task itself
     has_teacher: bool = False
     uses_yars: bool = False
+    iterations: int = 0  # how often YARS goes over joints and contacts while a new run learns. 0: as often as the file of the robot says
     text: str = ""
     mirrored: tuple[str, ...] | None = None  # observations and actions that change their sign when left and right are swapped. None: not known
 

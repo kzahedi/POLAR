@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QWidget
 
 from polar.rundata import RunData
+from polar.run.changes import option, options as run_options
 from polar.window import theme, words
 from polar.window.actions import begun
 from polar.window.columns import columns
@@ -116,6 +117,7 @@ class MethodPanel(QWidget):
             self.shape = shape
             self._build(fixed)
         self.form.show_values(config.get("method", {}).get("settings", {}))
+        self.options.show_values(self._options())
         data = columns(self.run)
         for name, one in self.losses.items():
             term = config["losses"][name]
@@ -143,6 +145,12 @@ class MethodPanel(QWidget):
             left.layout().addWidget(part)
         left.layout().addSpacing(6)
         left.layout().addWidget(self.form)
+        items = run_options(self.run.task)
+        self.options = SettingsForm(items, self._options(), fixed)
+        self.options.edited.connect(self._pending)
+        left.layout().addWidget(text("This run", "heading"))
+        left.layout().addSpacing(6)
+        left.layout().addWidget(self.options)
         left.layout().addStretch(1)
 
         lane = right.layout()
@@ -177,6 +185,9 @@ class MethodPanel(QWidget):
         both.setStretch(1, 1)
         page.addLayout(both)
         page.addStretch(1)
+
+    def _options(self) -> dict:
+        return {o["name"]: option(self.run.config, o["name"]) for o in run_options(self.run.task)}
 
     def _show_nets(self, policy: list[int], critic: list[int]) -> None:
         clear(self.nets)
@@ -243,17 +254,18 @@ class MethodPanel(QWidget):
 
     def _pending(self) -> None:
         _, parts, problem = self._loss_changes()
-        parts = [arrow(n, *c) for n, c in self.form.changes().items()] + parts
-        self.bar.show_changes(parts, self.form.problem() or problem)
+        parts = [arrow(n, *c) for n, c in (self.form.changes() | self.options.changes()).items()] + parts
+        self.bar.show_changes(parts, self.form.problem() or self.options.problem() or problem)
 
     def _discard(self) -> None:
         self.form.reset()
+        self.options.reset()
         for one in self.losses.values():
             one.reset()
         self._pending()
 
     def _apply(self, why: str) -> None:
-        given = {"settings": {n: new for n, (_, new) in self.form.changes().items()}, "losses": self._loss_changes()[0]}
+        given = {"settings": {n: new for n, (_, new) in self.form.changes().items()}, "losses": self._loss_changes()[0], "options": {n: new for n, (_, new) in self.options.changes().items()}}
         self.actions.change(self, self.run, {k: v for k, v in given.items() if v}, why)
 
     def _add(self) -> None:

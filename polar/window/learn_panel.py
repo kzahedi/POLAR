@@ -9,9 +9,10 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QStackedWidget, QWidget
 
+from polar.progress import ONLY_AROUND, last_change
 from polar.rundata import RunData
 from polar.window import rules, theme, words
-from polar.window.columns import Columns, columns, smooth
+from polar.window.columns import TEST, Columns, columns, smooth
 from polar.window.plots import Mark, Picture, Plot, Series, range_text
 from polar.window.widgets import Scroll, Segments, button, clear, column, row, text
 
@@ -54,6 +55,11 @@ def curves(run: RunData, data: Columns) -> list[Curve]:
                  text="The weighted sum of all rewards of an episode. The band holds 8 of 10 episodes.")]
     terms = [t["name"] for t in run.task.get("rewards", [])]
     terms += [n[8:] for n in there if n.startswith("reward: ") and n[8:] not in terms]
+    tests = set(data.tests.columns)
+    test = lambda name: ((TEST + name, "tests, without exploration", theme.SERIES[1]),) if TEST + name in tests else ()
+    if test("return"):
+        parts = out[0].parts if len(returns) > 1 else (("return", "while learning", blue),)
+        out = [Curve("return", "Return", "", (*parts, *((n, w, theme.SERIES[len(parts)]) for n, w, _ in test("return"))), text=out[0].text + " Tests always begin from the same starts.")]
     pieces = -(-len(terms) // 8)
     for some in np.array_split(np.array(terms, object), pieces) if pieces else []:
         start = terms.index(some[0])
@@ -62,7 +68,7 @@ def curves(run: RunData, data: Columns) -> list[Curve]:
     done = {n for c in out for n, *_ in c.parts}
     for m in sorted(run.task.get("measures", []), key=lambda m: all(g is None for g in m.get("goal") or ())):
         name = f"measure: {m['name']}"
-        out.append(Curve(name, words.title(m["name"]), "Measures", ((name, "", blue),), m.get("unit", ""), m.get("text", ""), goal=tuple(m.get("goal") or (None, None))))
+        out.append(Curve(name, words.title(m["name"]), "Measures", ((name, "while learning", blue), *test(name)) if test(name) else ((name, "", blue),), m.get("unit", ""), m.get("text", ""), goal=tuple(m.get("goal") or (None, None))))
     for m in run.method.get("metrics", []):
         short = m["name"].removeprefix("loss: ") if m.get("group") == "Loss" else m["name"]
         out.append(Curve(m["name"], words.title(short), m.get("group") or "Other", ((m["name"], "", blue),), m.get("unit", ""), m.get("text", ""), (m.get("low"), m.get("high"))))
@@ -151,7 +157,7 @@ class LearnPanel(QWidget):
             self.pages.setCurrentWidget(self.page)
         if "return" in self.plots and (best := run.status.get("best")):
             self.plots["return"].note.setText(f"best {words.number(best['return'])} at update {best['update']:,}")
-            self.plots["return"].note.setToolTip(f"Mean of {best['episodes']} episodes. This policy is kept as \"best\".")
+            self.plots["return"].note.setToolTip(f"Mean of {best['episodes']} episodes{' without exploration' if best.get('tested') else ''}. This policy is kept as \"best\".")
         self._warn()
         self._draw_all()
 
@@ -184,7 +190,8 @@ class LearnPanel(QWidget):
             grid.setVerticalSpacing(14)
             place = 0
             for c in members if everything else members[:FIRST]:
-                wide = 2 if self.across > 1 and (len(c.parts) > 4 or self.across == 3) and len(c.parts) > 1 and "," not in c.title else 1
+                several = sum(not name.startswith(TEST) for name, *_ in c.parts)  # a second line for the tests needs no more room
+                wide = 2 if self.across > 1 and (several > 4 or self.across == 3) and several > 1 and "," not in c.title else 1
                 if place % self.across + wide > self.across:
                     place += self.across - place % self.across
                 grid.addWidget(self._plot(c, 140), place // self.across, place % self.across, 1, wide, Qt.AlignmentFlag.AlignTop)
@@ -250,7 +257,7 @@ class LearnPanel(QWidget):
         series = []
         for metric, label, colour in c.parts:
             x, y = self.data.curve(metric, axis)
-            series.append(Series(label, colour, x, smooth(y, width), y if width != 1 and len(c.parts) == 1 else None))
+            series.append(Series(label, colour, x, y if metric.startswith(TEST) else smooth(y, width), y if width != 1 and len(c.parts) == 1 else None))
         spread = None
         if c.key == "return":
             now = self.data.episodes.n, axis
@@ -263,7 +270,7 @@ class LearnPanel(QWidget):
     def _marks(self, axis: str, key: str) -> list[Mark]:
         out, updates, xs = [], self.data.metrics["update"], self.data.x(axis)
         for c in self.run.changes:
-            if set(c.get("what", {})) <= {"simulators", "until"} and key not in ("simulators", "steps per second"):
+            if set(c.get("what", {})) <= ONLY_AROUND and key not in ("simulators", "steps per second"):
                 continue  # changes only the speed, not what is learned
             u = c.get("update", 0)
             who = {"person": "you", "claude": "Claude", "polar": "POLAR"}.get(c.get("by"), c.get("by", ""))
@@ -329,7 +336,7 @@ class LearnPanel(QWidget):
             x, y = self.data.curve(metric, "update")
             if len(y):
                 name = f"{words.title(label)}: " if label else ""
-                parts.append(f"{name}mean of the last 50 updates {words.number(float(y[-50:].mean()))}, lowest {words.number(float(y.min()))} at update {int(x[y.argmin()]):,}, highest {words.number(float(y.max()))} at update {int(x[y.argmax()]):,}")
+                parts.append(f"{name}last {words.number(float(y[-1]))}, lowest {words.number(float(y.min()))} at update {int(x[y.argmin()]):,}, highest {words.number(float(y.max()))} at update {int(x[y.argmax()]):,}" if metric.startswith(TEST) else f"{name}mean of the last 50 updates {words.number(float(y[-50:].mean()))}, lowest {words.number(float(y.min()))} at update {int(x[y.argmin()]):,}, highest {words.number(float(y.max()))} at update {int(x[y.argmax()]):,}")
         self.facts.setText("<br>".join(parts))
 
     def _close_big(self) -> None:
@@ -347,7 +354,7 @@ class LearnPanel(QWidget):
 
     def _warn(self) -> None:
         weights = {n: w for n, w in self.run.config.get("rewards", {}).items()}
-        found = rules.look(self.data, self.run.method, weights)
+        found = rules.look(self.data, self.run.method, weights, last_change(self.run.changes))
         if found == self._said:
             return
         self._said = found

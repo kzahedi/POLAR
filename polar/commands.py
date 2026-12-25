@@ -22,13 +22,13 @@ from typing import Any
 
 import numpy as np
 
-from polar import rundata
+from polar import progress, rundata
 from polar.run import changes
 from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
-NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "log", "delete", "lend", "give_back")
+NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
 
 
 def root_folder() -> Path:
@@ -168,6 +168,7 @@ class Commands:
             "rewards": [{"name": t["name"], "weight": config["rewards"].get(t["name"], t["weight"]), "standard": t["weight"], "text": t.get("text", "")} for t in task["rewards"]],
             "simulators": {"value": config["simulators"], "low": 1, "high": changes.most_simulators()},
             "until": config.get("until"),
+            "options": [{k: v for k, v in o.items() if k != "before"} | {"value": changes.option(config, o["name"])} for o in changes.options(task)],
             "task": now(task["settings"], config["task"]["settings"]),
         }
 
@@ -251,8 +252,9 @@ class Commands:
 
     # -- doing
 
-    def new_run(self, task: str, method: str = "PPO", name: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, task_settings: dict | None = None, simulators: int = 2, seed: int = 1, until: int | None = None, start: bool = False) -> dict:
-        """Makes the folder of a run. What is not given gets its standard value."""
+    def new_run(self, task: str, method: str = "PPO", name: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, task_settings: dict | None = None, simulators: int = 2, seed: int = 1, until: int | None = None, start: bool = False, options: dict | None = None, random_starts: int = 1) -> dict:
+        """Makes the folder of a run. What is not given gets its standard value. `random_starts`: so many runs that differ only in their random numbers, to see what was luck; each begins when the one before is finished."""
+        many = changes.number("random_starts", random_starts, 1, 20, whole=True)
         task_class, info = self._task(task, task_settings)
         method_class = self._method(method)
         if why := method_class.fits(info):
@@ -265,11 +267,24 @@ class Commands:
             "losses": {t["name"]: {"weight": t["weight"], "on": t["on"]} for t in about["losses"]},
             "rewards": {t.name: t.weight if t.on else 0.0 for t in info.rewards},
             "simulators": 2, "seed": changes.number("seed", seed, 0, whole=True), "until": 10_000_000 if info.uses_yars else 1_000_000,
+            "options": {o["name"]: o["standard"] for o in changes.options(info.to_json())},
         }
-        change = {"settings": settings, "losses": losses, "rewards": rewards, "task": task_settings, "simulators": simulators, "until": until}
+        change = {"settings": settings, "losses": losses, "rewards": rewards, "task": task_settings, "simulators": simulators, "until": until, "options": options}
         config, _ = changes.apply(config, info.to_json(), about, change, begun=False)
         info, about = self._check(config)
-        folder = self.folder / self._name(name, task)
+        name = self._name(name, task)
+        if many > 1:
+            names = [self._name(f"{name} seed {config['seed'] + k}", task) for k in range(many)]
+            for k in reversed(range(many)):  # the first one is made last, so that it is the newest
+                more = {"seed": config["seed"] + k, "group": name} | ({"next": names[k + 1]} if k + 1 < many else {})
+                self._make(names[k], config | more | {"created": datetime.now().isoformat(timespec="microseconds")}, task_class, info, about)
+            name = names[0]
+        else:
+            self._make(name, config, task_class, info, about)
+        return self.start(name) if start else self.status(name)
+
+    def _make(self, name: str, config: dict, task_class: type, info, about: dict) -> None:
+        folder = self.folder / name
         folder.mkdir(parents=True)
         for part in ("policies", "recordings"):
             (folder / part).mkdir()
@@ -278,7 +293,6 @@ class Commands:
         write_json(folder / "method.json", about)
         write_json(folder / "status.json", NOT_STARTED | {"simulators": config["simulators"], "time": time.time()})
         write_json(folder / "config.json", config)  # last: with it the folder counts as a run
-        return self.start(folder.name) if start else self.status(folder.name)
 
     def _name(self, name: str, task: str) -> str:
         if not name:
@@ -340,12 +354,12 @@ class Commands:
             self._send(folder, "stop")
         return self.status(str(folder))
 
-    def change(self, run: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, simulators: int | None = None, until: int | None = None, task: dict | None = None, by: str = "person", why: str = "") -> dict:
+    def change(self, run: str = "", settings: dict | None = None, losses: dict | None = None, rewards: dict | None = None, simulators: int | None = None, until: int | None = None, task: dict | None = None, options: dict | None = None, by: str = "person", why: str = "") -> dict:
         """Changes whatever is given, during a run from the next update on. Loss terms: {"entropy": 0.01} or {"entropy": {"weight": 0.01, "on": true}}. Gives back what is different: {path: [old, new]}."""
         folder = self.path(run)
         if by not in ("person", "claude", "polar"):
             raise Problem('"by" can be person, claude or polar')
-        change = {k: v for k, v in {"settings": settings, "losses": losses, "rewards": rewards, "simulators": simulators, "until": until, "task": task}.items() if v not in (None, {})}
+        change = {k: v for k, v in {"settings": settings, "losses": losses, "rewards": rewards, "simulators": simulators, "until": until, "task": task, "options": options}.items() if v not in (None, {})}
         if not change:
             raise Problem("Nothing to change was given")
         config, about_task, about_method = self._about(folder)
@@ -458,6 +472,34 @@ class Commands:
         for part in ("rewards", "measures"):
             summary[part] = {n: mean(e[part].get(n) for e in found) for n in found[0][part]}
         return _short(plain({"run": folder.name, "policy": str(policy), "update": result["version"], "mean": summary, "episodes": found}))
+
+    def tests(self, run: str = "", names: list[str] | str | None = None, last: int = 40) -> dict:
+        """The tests without exploration that the run makes by itself, the oldest first, and whether it still gets better."""
+        folder = self.path(run)
+        data = rundata.RunData(folder)
+        names = [names] if isinstance(names, str) else names or ["return", "episode length", "measure: *"]
+        chosen = lambda values: {n: v for n, v in values.items() if any(fnmatch.fnmatchcase(n.lower(), w.lower()) for w in names)}
+        rows = [{"update": t["update"], "ends": t["ends"]} | chosen(t["values"]) for t in data.tests[-max(1, int(last)):]]
+        return _short({"run": folder.name, "every": changes.option(data.config, "test_every"), "all": len(data.tests), "best": true_status(folder).get("best"), "levelled_off": progress.of_run(data), "tests": rows})
+
+    def random_starts(self, run: str = "", names: list[str] | str | None = None) -> dict:
+        """Runs that differ only in their random numbers: the mean, the lowest and the highest of their tests at each update that all of them have reached."""
+        folder = self.path(run)
+        group = read_json(folder / "config.json").get("group")
+        if not group:
+            raise Problem(f'"{folder.name}" is a single run. Several random starts are made with new_run and "random_starts"')
+        data = sorted((d for p in self.runs() if (d := rundata.RunData(p)).config.get("group") == group), key=lambda d: d.config["seed"])
+        names = [names] if isinstance(names, str) else names or ["return", "episode length", "measure: *"]
+        tests = [{t["update"]: t["values"] for t in d.tests} for d in data if d.tests]
+        rows = []
+        for update in sorted(set.intersection(*map(set, tests))) if tests else []:
+            row = {}
+            for name in tests[0][update]:
+                values = [v for t in tests if (v := t[update].get(name)) is not None]
+                if values and any(fnmatch.fnmatchcase(name.lower(), w.lower()) for w in names):
+                    row[name] = {"mean": float(np.mean(values)), "lowest": min(values), "highest": max(values)}
+            rows.append({"update": update, "values": row})
+        return _short({"group": group, "runs": [{"run": d.name, "seed": d.config["seed"], "state": true_status(d.folder)["state"], "update": d.status.get("update", 0), "tests": len(d.tests)} for d in data], "compared": len(tests), "tests": rows})
 
     def _trial(self, given: dict) -> dict:
         with tempfile.TemporaryFile("w+") as said:

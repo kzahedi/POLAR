@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from polar import progress
 from polar.window import words
-from polar.window.columns import Columns
+from polar.window.columns import TEST, Columns
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ def _find(names: list[str], *wanted: str) -> str:
     return ""
 
 
-def look(data: Columns, method: dict, weights: dict[str, float]) -> list[Warning]:
+def look(data: Columns, method: dict, weights: dict[str, float], since: int = 0) -> list[Warning]:
     names = list(data.metrics.columns)
     usual = {m["name"]: (m.get("low"), m.get("high")) for m in method.get("metrics", [])}
     out: list[Warning] = []
@@ -72,6 +73,12 @@ def look(data: Columns, method: dict, weights: dict[str, float]) -> list[Warning
         if len(level) - best > 2 * width and lost > 0.15 * max(float(np.ptp(level)), 1e-9) and lost > 2 * noise:
             since = int(data.metrics["update"][-1] - data.metrics["update"][-(len(level) - best)])
             out.append(Warning(f"The return has been falling for about {since:,} updates: {words.number(float(level[best]))} then, {words.number(float(level[-1]))} now.", "Go back to the best saved policy, and learn with a smaller learning rate.", "return", True))
+
+    tested, learned = (data.curve(n, "update") for n in (TEST + "return", "return"))
+    x, y = tested if (tested[0] > since).sum() >= 8 else learned
+    level = progress.level(x[x > since], y[x > since], since)
+    if level and not any(w.metric == "return" for w in out):
+        out.append(Warning(f"The return has stopped growing: {words.number(level['before'])} before and {words.number(level['now'])} now, over {level['updates']:,} updates.", "More of the same will hardly make it better. Change something, or end the run.", "return"))
 
     rewards = {n: abs(w * data.recent("reward: " + n)) for n, w in weights.items() if w}
     rewards = {n: v for n, v in rewards.items() if np.isfinite(v)}

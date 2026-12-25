@@ -15,15 +15,16 @@ from polar.tasks.svenja.gait import TRIPODS, Gait, corners, turned
 HERE = Path(__file__).parents[1] / "polar" / "tasks" / "svenja"
 
 
-def walk(slide: float = 0.0, seconds: float = 20, speed: float = 0.4, period: float = 5.0, stands: float = 0.6) -> Gait:
-    """Feet that stand still (or slide with a share of the body speed) and swing in two groups of three."""
+def walk(slide: float = 0.0, seconds: float = 20, speed: float = 0.4, period: float = 5.0, stands: float | tuple = 0.6, later: tuple = (0, 0, 0)) -> Gait:
+    """Feet that stand still (or slide with a share of the body speed) and swing in two groups of three. Front, middle and hind feet can land later and stand for different times."""
+    every = stands if isinstance(stands, tuple) else (stands,) * 3
     g, rate = Gait(HERE / "meshes", 50), 50
     places = np.zeros((6, 3))
     sole = -np.array([s[:, 2].min() for s in g.shapes])  # the middle of a foot is this far above its lowest point
     for n in range(round(seconds * rate) + 1):
         contact = []
         for i in range(6):
-            p = (n / rate / period + (0.5 if i in TRIPODS[1] else 0)) % 1
+            p, stands = (n / rate / period + (0.5 if i in TRIPODS[1] else 0) - later[i // 2]) % 1, every[i // 2]
             down = p < stands
             places[i, 1] += (slide * speed if down else speed * (1 - slide * stands) / (1 - stands)) / rate
             places[i, 2] = sole[i] + (0 if down else 0.2 * np.sin(np.pi * (p - stands) / (1 - stands)))
@@ -41,6 +42,14 @@ def test_a_perfect_walk_has_perfect_measures():
     assert g.speed() == pytest.approx(0.4, abs=0.001) and g.step_length() == pytest.approx(2.0, abs=0.02)
     assert g.ground() == pytest.approx(0.6, abs=0.02) and g.tripod() == pytest.approx(1)
     assert g.uneven() < 0.8 and g.lift() == pytest.approx(0.2, abs=0.01)
+
+
+def test_the_order_of_the_feet():
+    g = walk(period=2.0, stands=(0.58, 0.66, 0.56), later=(0.04, 0, 0.03))  # as in an ant: the middle foot lands first and leaves last
+    assert g.after_middle(0) == pytest.approx(0.04, abs=0.011) and g.after_middle(2) == pytest.approx(0.03, abs=0.011)
+    assert g.after_middle(0, lifting=True) == pytest.approx(-0.04, abs=0.011) and g.after_middle(2, lifting=True) == pytest.approx(-0.07, abs=0.011)
+    assert walk(period=2.0).after_middle(0) == pytest.approx(0, abs=1e-9)
+    assert np.isnan(walk(seconds=1).after_middle(0)), "nothing can be said about a walk without steps"
 
 
 def test_sliding_is_compared_with_the_real_speed():

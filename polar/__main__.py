@@ -17,6 +17,7 @@ def main(arguments: list[str] | None = None) -> int:
     new.add_argument("--simulators", type=int, default=2, help="how many work at the same time (2)")
     new.add_argument("--until", type=int, help="end after so many steps")
     new.add_argument("--seed", type=int, default=1, help="start of the random numbers (1)")
+    new.add_argument("--random-starts", type=int, default=1, help="so many runs that differ only in their random numbers, one after the other (1)")
     new.add_argument("--start", action="store_true", help="start it at once, in the background")
     status = commands.add_parser("status", help="show all runs, or one", description="Shows how the runs are doing.")
     status.add_argument("run", nargs="?", default="", help="name of a run")

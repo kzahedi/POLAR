@@ -95,6 +95,8 @@ class NewRun(QDialog):
         self.seed.setFixedWidth(64)
         self.seed.edited.connect(self._check)
         self.simulators = Stepper(2, 1, most_simulators())
+        self.starts = Stepper(1, 1, 10)
+        self.starts.setToolTip("So many runs that differ only in their random numbers, one after the other. One run alone cannot show what was luck")
         self.problem = text("", "normal", wrap=True)
         self.prepare = button("Only prepare", "", lambda: self._make(False), "Makes the run without starting it, so that you can set weights and settings first")
         self.start = button("Start", "main", lambda: self._make(True))
@@ -109,7 +111,7 @@ class NewRun(QDialog):
         lists.setStretch(0, 1)
         lists.setStretch(1, 1)
         field = lambda name, widget: column(text(name, "small"), widget, gap=4)
-        values = row(field("Name", self.name), field("Simulators", self.simulators), field("Ends after, in million steps", self.until), field("Seed", self.seed), gap=22)
+        values = row(field("Name", self.name), field("Simulators", self.simulators), field("Ends after, in million steps", self.until), field("Seed", self.seed), field("Random starts", self.starts), gap=22)
         values.setStretch(0, 1)
         values.setAlignment(Qt.AlignmentFlag.AlignBottom)
         self.setLayout(column(lists, self.about, rule(), values, self.problem, row(cancel, None, self.prepare, self.start), gap=14, margins=(24, 20, 24, 18)))
@@ -203,6 +205,8 @@ class NewRun(QDialog):
         given = {"task": self.asked, "method": self.methods.currentItem().data(TASK), "name": self.name.text().strip(), "simulators": self.simulators.value}
         if (seed := self.seed.read()[0]) is not None:
             given["seed"] = seed
+        if self.starts.value > 1:
+            given["random_starts"] = self.starts.value
         if self.until.text():
             given["until"] = round(self.until.read()[0] * 1e6)
         self.actions.do(self, "new_run", lambda made: self._made(made, start), self._failed, **given)

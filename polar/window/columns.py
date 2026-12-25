@@ -9,6 +9,7 @@ import numpy as np
 from polar.rundata import RunData
 
 AXES = ("steps", "update", "time")
+TEST = "test: "  # so begin the names of what was measured without exploration
 
 
 class Table:
@@ -44,13 +45,13 @@ class Table:
 
 class Columns:
     def __init__(self, run: RunData):
-        self.metrics, self.episodes = Table(), Table()
+        self.metrics, self.episodes, self.tests = Table(), Table(), Table()
         self.ends: list[str] = []  # reasons, their numbers are in episodes["ended"]
-        self._seen: list[tuple[int, dict | None]] = [(0, None), (0, None)]  # how many rows, and the last of them
+        self._seen: list[tuple[int, dict | None]] = [(0, None)] * 3  # how many rows, and the last of them
         self.update(run)
 
     def update(self, run: RunData) -> None:
-        for i, (rows, table, flat) in enumerate(((run.metrics, self.metrics, self._metric), (run.episodes, self.episodes, self._episode))):
+        for i, (rows, table, flat) in enumerate(((run.metrics, self.metrics, self._metric), (run.episodes, self.episodes, self._episode), (run.tests, self.tests, self._test))):
             seen, last = self._seen[i]
             if seen and (len(rows) < seen or rows[seen - 1] is not last):  # the list was read anew
                 table.cut(0)
@@ -67,6 +68,15 @@ class Columns:
     @staticmethod
     def _metric(row: dict) -> dict:
         return row.get("values", {}) | {"steps": row.get("steps"), "update": row.get("update"), "time": row.get("time")}
+
+    @staticmethod
+    def _test(row: dict) -> dict:
+        return {TEST + n: v for n, v in row.get("values", {}).items()} | {"steps": row.get("steps"), "update": row.get("update"), "time": row.get("time")}
+
+    @property
+    def names(self) -> list[str]:
+        """All curves there are."""
+        return [n for n in (*self.metrics.columns, *self.tests.columns) if n not in AXES]
 
     def _episode(self, row: dict) -> dict:
         reason = row.get("ended") or ""
@@ -90,6 +100,12 @@ class Columns:
         return np.interp(self.episodes["update"], self.metrics["update"], hours) if of_episodes else hours
 
     def curve(self, metric: str, axis: str = "steps") -> tuple[np.ndarray, np.ndarray]:
+        if metric.startswith(TEST):
+            x, y = self.tests[axis], self.tests[metric]
+            if axis == "time" and self.metrics.n:
+                x = np.maximum(x - self.metrics["time"][0], 0) / 3600
+            there = np.isfinite(y)
+            return x[there], y[there]
         y = self.metrics[metric]
         there = np.isfinite(y)
         return (self.x(axis), y) if there.all() else (self.x(axis)[there], y[there])

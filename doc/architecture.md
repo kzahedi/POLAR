@@ -44,19 +44,20 @@ The runner lives on when the window closes. The window only reads files and send
 ## Runner: `polar/run/`, `polar/commands.py`, `polar/mcp.py`, `polar/__main__.py`
 
 - `python -m polar run <folder>` starts or continues a run; `polar` opens the window; `polar mcp`; `polar new …` for a run without the window.
-- The learner hands out pieces of work of `piece` steps (250) to the actors that are there until `m.wanted()` is reached, waits for all, updates, publishes the new policy. An actor keeps its robot between pieces. So the number of simulators changes only the speed. More: started at once, get work when ready. Fewer: an actor finishes its piece and closes. A crashed one is replaced and its piece is done again.
+- The learner hands out pieces of work of `piece` steps (250) to the actors that are there until `m.wanted()` is reached, waits for all, updates, publishes the new policy. An actor keeps its robot between pieces. So the number of simulators changes the speed, and the results only by chance: an episode goes on in the simulator where it began. More: started at once, get work when ready. Fewer: an actor finishes its piece and closes. A crashed one is replaced and its piece is done again.
 - Commands over the control socket of a run (Unix socket in a folder only this user can open, `status.json` names it), one JSON line each way: `{"do": ..., "with": {...}}` → `{"done": ...}` or `{"problem": "..."}`. `pause`, `continue`, `stop` (saves), `change` (`settings`, `losses`, `rewards`, `simulators`), `add_loss`, `lend` / `give_back` (one simulator for Live), `save_policy`, `ping`.
-- `polar/commands.py`, class `Commands(runs_folder)`: everything that the window and MCP can do, without Qt: `status`, `tasks`, `task`, `methods`, `method`, `new_run`, `start`, `pause`, `continue_`, `stop`, `settings`, `change`, `metrics`, `episodes`, `policies`, `policy`, `test_policy`, `log`. Returns JSON. The window calls it too, and adds `show` and `picture`.
+- `polar/commands.py`, class `Commands(runs_folder)`: everything that the window and MCP can do, without Qt: `status`, `tasks`, `task`, `methods`, `method`, `new_run`, `start`, `pause`, `continue_`, `stop`, `settings`, `change`, `metrics`, `episodes`, `policies`, `policy`, `test_policy`, `tests`, `random_starts`, `log`. Returns JSON. The window calls it too, and adds `show` and `picture`.
 
 ## The folder of a run
 
 | File | |
 |---|---|
-| `config.json` | `{"format": "polar-run", "version": 1, "created": ISO time, "task": {"file": name or path, "settings": {}}, "method": {"name": "PPO", "settings": {}}, "losses": {name: {"weight", "on", "file"?}}, "rewards": {name: weight}, "simulators": 2, "seed": 1, "until": steps}`: as it is now, with all changes |
+| `config.json` | `{"format": "polar-run", "version": 1, "created": ISO time, "task": {"file": name or path, "settings": {}}, "method": {"name": "PPO", "settings": {}}, "losses": {name: {"weight", "on", "file"?}}, "rewards": {name: weight}, "simulators": 2, "seed": 1, "until": steps, "options": {"iterations", "test_every", "stop_when_level"}, "group"?, "next"?}`: as it is now, with all changes. An option that is missing in an older run is off. Runs with several random starts share `group`; `next` is started when this one has finished |
 | `task.json`, `method.json` | `TaskInfo` and the description of the method |
 | `task.py` | copy of the task file at the start |
 | `status.json` | `{"state": "starting" / "copying" / "running" / "paused" / "stopped" / "finished" / "problem", "update", "steps", "episodes", "simulators": wanted, "working": now, "lent", "steps_per_second", "pid", "socket", "message", "time"}` |
 | `metrics.jsonl` | for each update `{"update", "steps", "time", "values": {metric: number}}`. Always there: `return`, `episode length`, `steps per second`, `simulators`, `reward: <term>` (weighted sum per episode), `measure: <name>`; then those of the method |
+| `tests.jsonl` | tests without exploration: `{"update", "steps", "time", "episodes", "ends": {reason: number}, "seconds", "values"}`, with the names of `metrics.jsonl` |
 | `episodes.jsonl` | `{"episode", "steps", "update", "actor", "length", "return", "ended", "rewards": {term: unweighted sum}, "measures": {}, "recording"?: file}`; `"teacher": true` for walks of the teacher |
 | `changes.jsonl` | `{"time", "steps", "update", "by": "person" / "claude" / "polar", "what": {path: [old, new]}, "why"?}` |
 | `policies/` | `00000120.npz` (number of the update) at intervals, `best.npz`, `last.npz` |

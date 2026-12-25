@@ -19,6 +19,7 @@ from polar.run import changes
 from polar.run.actor import Work
 from polar.run.control import Control, Request, socket_path
 from polar.run.crew import Crew
+from polar.run.examiner import Examiner
 from polar.run.folder import Aside, Lock, Problem, append, cut, last_line, read_json, replace, tidy, write_json
 
 PIECE = 250  # steps
@@ -35,12 +36,16 @@ class Best:
     remembered unweighted, so a new weight changes the past in the same way as the present.
     """
 
+    tested = False  # chosen by tests without exploration. From the first of them on, episodes with exploration do not count any more
+
     def __init__(self):
         self.window: deque = deque()  # (version, policy, sums of the terms (episodes, terms))
         self.version, self.terms, self.episodes = -1, None, 0
 
     def add(self, version: int, policy, sums: np.ndarray, weights: np.ndarray):
         """A better policy than the best one up to now, or None."""
+        if self.tested:
+            return None
         self.window.append((version, policy, sums))
         count = sum(len(s) for *_, s in self.window)
         while len(self.window) > 1 and (count - len(self.window[0][2]) >= SURE_EPISODES or len(self.window) > SURE_UPDATES):
@@ -54,8 +59,16 @@ class Best:
         self.version, self.terms, self.episodes = version, terms, count
         return policy
 
+    def add_test(self, version: int, terms: np.ndarray, episodes: int, weights: np.ndarray) -> bool:
+        """Whether this is the best test up to now."""
+        if self.tested and terms @ weights <= self.terms @ weights:
+            return False
+        self.tested, self.version, self.terms, self.episodes = True, version, terms, episodes
+        self.window.clear()
+        return True
+
     def to_json(self, weights: np.ndarray) -> dict | None:
-        return None if self.terms is None else {"update": self.version, "return": float(self.terms @ weights), "episodes": self.episodes}
+        return None if self.terms is None else {"update": self.version, "return": float(self.terms @ weights), "episodes": self.episodes, "tested": self.tested}
 
 
 class Runner:
@@ -75,6 +88,7 @@ class Runner:
         self.stopping = self.paused = False
         self.loans: dict[int, dict] = {}
         self.rate = 0.0
+        self.ending = ""  # why it is done; the last policy may still be tested
         self._loan = 0
         self.full = False  # the disk
         self._told = self._saved = self._recorded = self._policy_saved = -1e9
@@ -109,6 +123,7 @@ class Runner:
             self._failed(f"{type(e).__name__}: {e}")
         finally:
             if self.crew:
+                self.examiner.drop()
                 self.crew.close()
             if self.state not in ("problem", "finished"):
                 self.state, self.message = "stopped", ""
@@ -120,9 +135,21 @@ class Runner:
                 for request in self._answers_at_end:
                     request.done({"state": self.state})
                 self.control.close()
+            if self.state == "finished" and self.config.get("next"):
+                self._start_next(self.config["next"])
         return 1 if self.state == "problem" else 0
 
     _answers_at_end: list[Request] = []
+
+    def _start_next(self, name: str) -> None:
+        """The same with other random numbers, one after the other, so that together they do not use more simulators than one."""
+        from polar.commands import Commands
+
+        try:
+            Commands(self.folder.parent).start(name)
+            self.say(f"{name} is next")
+        except Problem as e:
+            self.say(f"{name} should be next, but: {e}")
 
     def _asked_to_stop(self, *_) -> None:
         self.stopping = True
@@ -153,7 +180,9 @@ class Runner:
         self._load()
         self.copied = self.copied or not self.goal_copy
         self._new_policy()
-        self.crew = Crew(c["task"]["file"], c["task"]["settings"], self.info, self.folder, self.say)
+        self.crew = Crew(c["task"]["file"], c["task"]["settings"], self.info, self.folder, self.say, changes.option(c, "iterations"))
+        self.examiner = Examiner(self)
+        self.began = self.update
         self.say(f"{self.folder.name}: {self.about['name']} on {self.info.name}, from step {self.steps}")
 
     def _same_task_file(self) -> None:
@@ -222,6 +251,7 @@ class Runner:
         cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update, aside)
         cut(self.folder / "episodes.jsonl", lambda line: line["episode"] < self.episodes, aside)
         cut(self.folder / "changes.jsonl", lambda line: True, aside)
+        cut(self.folder / "tests.jsonl", lambda line: path.exists() and line["update"] <= self.update, aside)
         if path.exists():
             for name, key in (("metrics", "update"), ("episodes", "episode")):
                 last = last_line(self.folder / f"{name}.jsonl").get(key, -1)
@@ -266,16 +296,24 @@ class Runner:
                 break
             for number, fragment in self.crew.look_after():
                 self._arrived(number, fragment)
-            if not resting:
+            self.examiner.look_after(resting)
+            if self.ending and not resting:
+                if not self.examiner.has_to_do(at_end=True):
+                    self.state, self.message = "finished", self.ending
+                    break
+            elif not resting:
                 if not self.crew.busy and not self.crew.lost and self._gathered() >= self._goal():
                     self._learn()
                     if self.copied and self.steps >= (self.config.get("until") or np.inf):
-                        self.state, self.message = "finished", f"It has done its {self.steps} steps. With a larger number it can go on"
-                        break
+                        self.ending = f"It has done its {self.steps} steps. With a larger number it can go on"
+                    elif self.copied and changes.option(self.config, "stop_when_level") and self.update % 25 == 0 and (level := self._level()):
+                        self.ending = f"It has levelled off: its return was {level['before']:.4g} and is {level['now']:.4g} after {level['updates']} updates. Start lets it go on"
+                if self.ending:
+                    continue
                 self._hand_out()
             self._message()
             self.tell()
-            wait([self.control.wake, *self.crew.connections()], timeout=1.0)
+            wait([self.control.wake, *self.crew.connections(), *self.examiner.connections()], timeout=1.0)
         self._keep_policies(now=True)
         self.save()
 
@@ -355,6 +393,13 @@ class Runner:
         if copying:
             self._begin_state()
 
+    def _level(self) -> dict | None:
+        """Only what it did since it was started counts, so that a person can let it go on."""
+        from polar import progress
+        from polar.rundata import RunData
+
+        return progress.of_run(RunData(self.folder), self.began)
+
     def _always(self) -> dict:
         """The values that every method has."""
         values = {"steps per second": self.rate, "simulators": self.crew.working}
@@ -371,7 +416,9 @@ class Runner:
 
     def _message(self) -> None:
         if self.config["simulators"] <= len(self.loans) and not self.paused:
-            self.message = "It waits: all simulators are lent"
+            self.message = f"It waits while the policy of update {self.examiner.update} is tested" if self.examiner.loan else "It waits: all simulators are lent"
+        elif self.examiner.trouble:
+            self.message = f"The tests do not work: {self.examiner.trouble}"
         elif not self.copied:
             self.message = f"The teacher walks ahead: {self._gathered()} of {self.goal_copy} steps"
         elif self.method.problems:
@@ -433,6 +480,8 @@ class Runner:
             self.info = info
             write_json(self.folder / "task.json", info.to_json())
             self.crew.new_task_settings(new["task"]["settings"], info)
+        if "options/iterations" in what:
+            self.crew.new_iterations(new["options"]["iterations"])
         if parts & {"settings", "losses", "rewards"}:
             changed = lambda part, values: {n: values[n] for n in values if any(p.startswith(f"{part}/{n}/") or p == f"{part}/{n}" for p in what)} or None
             losses = changed("losses", new["losses"])
@@ -457,6 +506,8 @@ class Runner:
 
     def _do_lend(self, r: Request, pid: int = 0) -> None:
         if len(self.loans) >= self.config["simulators"]:
+            self.examiner.drop()  # a person goes first; the test is made later
+        if len(self.loans) >= self.config["simulators"]:
             raise Problem("All simulators of this run are lent already")
         self._loan += 1
         self.loans[self._loan] = {"pid": pid, "request": r}  # answered as soon as one has closed
@@ -469,12 +520,25 @@ class Runner:
             waiting.problem("It was given back before it was there")
         r.done()
 
+    def borrow(self) -> int:
+        """For a test of its own. 0: there is none to spare."""
+        if len(self.loans) >= self.config["simulators"]:
+            return 0
+        self._loan += 1
+        self.loans[self._loan] = {"pid": 0, "request": None}
+        return self._loan
+
+    @property
+    def spare(self) -> bool:
+        """Whether the simulators that were lent have really closed."""
+        return len(self.crew.members) <= max(0, self.config["simulators"] - len(self.loans))
+
     def _loans(self) -> None:
         for number, loan in list(self.loans.items()):
             if loan["pid"] and not alive(loan["pid"]):
                 self.say("A program that had borrowed a simulator is gone; the run takes it back")
                 del self.loans[number]
-            elif loan["request"] and len(self.crew.members) <= max(0, self.config["simulators"] - len(self.loans)):
+            elif loan["request"] and self.spare:
                 loan["request"].done({"loan": number})
                 loan["request"] = None
 

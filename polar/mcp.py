@@ -26,7 +26,7 @@ WITH_NAME = ("change", "add_loss", "delete")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
-Usual order: status; tasks and methods to see what there is; new_run; start; then metrics now and then. To improve a run use settings and change_settings, always with a "why", because the person sees it in the curves. Judge by the measures and by test_policy, not only by the return: a policy can exploit the reward.
+Usual order: status; tasks and methods to see what there is; new_run; start; then metrics now and then. To improve a run use settings and change_settings, always with a "why", because the person sees it in the curves. Judge by the measures and by tests or test_policy, not only by the return: a policy can exploit the reward.
 Learning takes minutes to days. Start or change something, tell the person, and look again later instead of asking all the time."""
 
 TEXT, WHOLE, NUMBER, SWITCH = ({"type": t} for t in ("string", "integer", "number", "boolean"))
@@ -58,6 +58,8 @@ TOOLS = {
         "simulators": WHOLE | {"description": "How many simulators work at the same time. They only change the speed. 2 if not given."},
         "seed": WHOLE,
         "until": WHOLE | {"description": "The run ends after this many steps."},
+        "options": _object('Options of every run: {"iterations": 125, "test_every": 50, "stop_when_level": true}. settings explains them'),
+        "random_starts": WHOLE | {"description": "So many runs that differ only in their random numbers, one after the other. One run alone cannot show what was luck. 1 if not given."},
         "start": SWITCH | {"description": "Start it at once."},
     }, ("task",), reads=False),
     "start": _tool("start", "Starts a run, or goes on with a stopped one from where it was.", {"run": RUN}, reads=False),
@@ -73,6 +75,7 @@ TOOLS = {
         "task": _object("Settings of the task itself"),
         "simulators": WHOLE | {"description": "Ask the person before using more than they chose: each needs a processor core."},
         "until": WHOLE | {"description": "The run ends after this many steps."},
+        "options": _object('Options of every run: {"iterations": 125, "test_every": 50, "stop_when_level": true}. settings explains them'),
         "why": WHY,
     }, ("why",), reads=False),
     "add_loss": _tool("add_loss", "Adds a loss term of your own from a Python file with `def loss(batch): ...` that returns a number, or loads a changed file again.", {"file": TEXT | {"description": "Full path of the file"}, "run": RUN, "weight": NUMBER, "why": WHY}, ("file", "why"), reads=False),
@@ -94,6 +97,10 @@ TOOLS = {
     }),
     "test_policy": _tool("test_policy", 'Lets a saved policy control the robot for some episodes without exploration and gives its returns and measures. Takes one simulator of a working run for that time. The same seed gives the same starts, so policies can be compared. "teacher" tests the starting gait.', {
         "run": RUN, "policy": TEXT | {"description": '"best" if not given, "last", the number of an update, or "teacher"'}, "episodes": WHOLE | {"description": "5 if not given, at most 100."}, "seed": WHOLE}),
+    "tests": _tool("tests", "The tests without exploration that a run makes by itself every so many updates, always from the same starts, and whether the run has levelled off. The best way to see how good it is.", {
+        "run": RUN, "names": {"type": "array", "items": TEXT, "description": 'Such as ["return", "measure: Slipping*", "reward: *"]. Empty: return, length and measures.'}, "last": WHOLE | {"description": "How many, 40 if not given."}}),
+    "random_starts": _tool("random_starts", "Compares runs that were made together with several random starts: mean, lowest and highest of their tests.", {
+        "run": RUN | {"description": "Any one of them."}, "names": {"type": "array", "items": TEXT, "description": "As for tests."}}),
     "log": _tool("log", "What was changed when, by whom and why, and the messages of the run.", {"run": RUN, "last": WHOLE}),
     "delete": _tool("delete", "Deletes data of a run for good. POLAR never deletes anything by itself. Only use it if the person asked for exactly this.", {
         "what": TEXT | {"enum": ["recordings", "policies", "set aside"], "description": "recordings: recorded episodes. policies: the numbered ones; last and best stay. set aside: what was learned after the last saved state before a crash."},

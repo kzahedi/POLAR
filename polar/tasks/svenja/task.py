@@ -27,6 +27,7 @@ class Svenja(Task):
     name = "Svenja walks"
     robot = "svenja.json"
     discount = 0.99
+    iterations = 125  # half of her file: 1.7 times as many steps per second, and she walks nearly the same. From 60 on she slides more, at 30 she falls
     settings = (
         Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
         Setting("rhythm", "number", 4.4, "Time for one step of each leg. The clock she sees, the starting gait and the reward for the tripod follow it", 1, 12, unit="s", live=False),
@@ -167,6 +168,7 @@ class Svenja(Task):
         self.x0, self.y0 = s[self._x], s[self._y]
         self.pace = self.aside = 0.0  # m/s forward and sideways, without the quick ups and downs
         self.touched = 0
+        self.ways: list[float] = []  # her direction in each step
         self.tilt = (s[self._pitch], s[self._roll])
         self.angles = self.before = s[self._joints]
         self._read()
@@ -190,6 +192,8 @@ class Svenja(Task):
         self.tilt = (self.pitch, self.roll)
         self._read()
         self.gait.step(self.y, *self._feet())
+        if self.time > 2:
+            self.ways.append(self.yaw)
         self.pace += 0.04 * (self.vy - self.pace)  # about half a second
         self.aside += 0.04 * (self.vx - self.aside)
         angles = self.sensors[self._joints]
@@ -372,6 +376,31 @@ class Svenja(Task):
     def slipping_hind(self) -> float:
         """Slipping of the hind feet"""
         return self.gait.slipping(2)
+
+    @measure(-0.1, 0.1, goal=(0.01, None), name="Front lands after middle")
+    def front_lands(self) -> float:
+        """How much later the front foot of a tripod lands than the middle one, as a share of a step. In a real ant the middle foot lands first; how much earlier is not known, so the goal is our own."""
+        return self.gait.after_middle(0)
+
+    @measure(-0.1, 0.1, goal=(0.01, None), name="Hind lands after middle")
+    def hind_lands(self) -> float:
+        """The same for the hind foot."""
+        return self.gait.after_middle(2)
+
+    @measure(-0.1, 0.1, goal=(None, -0.01), name="Front lifts after middle")
+    def front_lifts(self) -> float:
+        """The same for lifting. Below 0: the front foot leaves the ground before the middle one, as in a real ant."""
+        return self.gait.after_middle(0, lifting=True)
+
+    @measure(-0.1, 0.1, goal=(None, -0.01), name="Hind lifts after middle")
+    def hind_lifts(self) -> float:
+        """The same for the hind foot."""
+        return self.gait.after_middle(2, lifting=True)
+
+    @measure(0, 15, "degrees", name="Swaying")
+    def swaying(self) -> float:
+        """How much her direction swings to and fro while she walks, without the first 2 s"""
+        return float(np.std(self.ways)) if len(self.ways) > 1 else float("nan")
 
     # ---- The starting gait
 

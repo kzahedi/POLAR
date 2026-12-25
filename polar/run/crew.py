@@ -35,7 +35,8 @@ class Simulator:
 class Crew:
     """Nobody else talks to the simulators. `wanted` may change at any time."""
 
-    def __init__(self, task: str, settings: dict, info: TaskInfo, folder: Path, say: Callable[[str], None]):
+    def __init__(self, task: str, settings: dict, info: TaskInfo, folder: Path, say: Callable[[str], None], iterations: int = 0):
+        self.iterations = iterations
         self.task, self.settings, self.info, self.folder, self.say = task, settings, info, folder, say
         self.wanted = 0
         self.members: list[Simulator] = []
@@ -66,6 +67,11 @@ class Crew:
     def new_task_settings(self, settings: dict, info: TaskInfo) -> None:
         """Each simulator finishes its piece, then a new one with the new settings takes its place."""
         self.settings, self.info = settings, info
+        self._task_version += 1
+
+    def new_iterations(self, iterations: int) -> None:
+        """The same for how exactly YARS calculates."""
+        self.iterations = iterations
         self._task_version += 1
 
     def give(self, member: Simulator, work: actor.Work, policy) -> None:
@@ -105,7 +111,7 @@ class Crew:
         number = min(set(range(len(self.members) + 1)) - {m.number for m in self.members})
         spawn = mp.get_context("spawn")
         ours, theirs = spawn.Pipe()
-        process = spawn.Process(target=actor.main, args=(theirs, self.task, self.settings, self.info, number, str(self.folder)), name=f"polar simulator {number + 1}")
+        process = spawn.Process(target=actor.main, args=(theirs, self.task, self.settings, self.info, number, str(self.folder), self.iterations), name=f"polar simulator {number + 1}")
         process.start()
         theirs.close()  # so that both sides notice when the other one is gone
         self.members.append(Simulator(number, process, ours, self._task_version, since=time.monotonic()))

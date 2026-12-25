@@ -379,3 +379,44 @@ def test_a_signal_closes_the_window_without_a_question_and_the_run_goes_on(tmp_p
         window.kill()
         c.stop("p")
         shutil.rmtree(home)
+
+
+def test_tests_without_exploration_are_shown(app, folder):
+    from polar.window.compare_panel import ComparePanel
+    from polar.window.learn_panel import LearnPanel
+
+    run = RunData(next(p for p in sorted(folder.iterdir()) if (p / "metrics.jsonl").exists()))
+    names = [n for n in run.metrics[-1]["values"] if n.startswith("measure: ")]
+    rows = [{"update": m["update"], "steps": m["steps"], "time": m["time"], "ends": {}, "episodes": 5, "values": {"return": 100.0 + k, **{n: 0.5 for n in names}}} for k, m in enumerate(run.metrics[::10])]
+    (run.folder / "tests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    run = RunData(run.folder)
+    x, y = Columns(run).curve("test: return", "update")
+    assert list(y) == [r["values"]["return"] for r in rows] and list(x) == [r["update"] for r in rows]
+    assert "test: return" in Columns(run).names and "steps" not in Columns(run).names
+    panel = LearnPanel()
+    panel.resize(1200, 800)
+    panel.show()
+    panel.show_run(run)
+    app.processEvents()
+    curves = [c for c in panel.curves if c.key == "return"]
+    assert any(part[0] == "test: return" for part in curves[0].parts)
+    compare = ComparePanel(folder)
+    compare.show_run(run)
+    app.processEvents()
+
+
+def test_options_of_a_run_can_be_set(app, folder):
+    from polar.window.method_panel import MethodPanel
+
+    class Told:
+        def change(self, owner, run, what, why="", **_):
+            self.what = what
+
+    told, run = Told(), RunData(next(p for p in sorted(folder.iterdir()) if (p / "task.json").exists()))
+    panel = MethodPanel(told)
+    panel.show_run(run)
+    one = panel.options.rows["test_every"]
+    assert one.read() == (0, "")
+    one.field.set(25)
+    panel._apply("because")
+    assert told.what == {"options": {"test_every": 25}}
