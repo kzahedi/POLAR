@@ -114,6 +114,17 @@ def span(seconds: float) -> str:
     return f"{seconds / 86400:.1f} days"
 
 
+def left(seconds: float) -> str:
+    """The time that something still needs, rounded up, because it is only guessed: "about 1 h 20 min left"."""
+    if seconds < 60:
+        return "less than a minute left"
+    if seconds < 172_800:
+        step = 1 if seconds <= 600 else 5 if seconds <= 3600 else 10 if seconds <= 36_000 else 60
+        hours, minutes = divmod(math.ceil(seconds / 60 / step) * step, 60)
+        return "about " + " ".join(p for p in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if p) + " left"
+    return f"about {math.ceil(seconds / 86400)} days left"
+
+
 def moment(stamp: float | str) -> str:
     """The time of the day, with the date if it was not today."""
     try:

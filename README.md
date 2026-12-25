@@ -44,7 +44,12 @@ The same from the command line:
 ```sh
 .venv/bin/polar new pole --name first --until 200000 --start
 .venv/bin/polar status first
+.venv/bin/polar check first
 ```
+
+`polar check` says what is suspicious about the robot of a run: parts that pass through each other, joints that are too weak, feet without friction and more, each with what to do. With `--task` it looks at a task or a robot file of YARS before there is a run. The window shows the same when you make a run and in the tab Task.
+
+On a Mac a message tells you when a run is finished, has a problem or has levelled off, as long as the window is open. The switch for it is at the lower left.
 
 Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs. For another place, such as a large drive, add `"root": "/path/to/folder"` to `~/.polar/settings.json`; runs and videos are kept there. A run keeps everything it records until you delete it with `polar delete`.
 

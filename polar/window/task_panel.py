@@ -14,6 +14,7 @@ from polar.window.actions import begun
 from polar.window.columns import columns
 from polar.window.forms import NumberEdit, SettingsForm, arrow
 from polar.window.plots import range_text
+from polar.window.robot_check import RobotCheck
 from polar.window.widgets import PendingBar, Scroll, Segments, clear, column, row, set_state, text
 
 LATELY = 50  # episodes
@@ -172,6 +173,7 @@ class TaskPanel(QWidget):
                     edit.set(now[name])
         if self.form:
             self.form.show_values(self.run.config.get("task", {}).get("settings", {}))
+        self.robot.watch.follow(self.run)
         self._show_shares()
         self._show_measures()
         self._show_ends()
@@ -189,6 +191,8 @@ class TaskPanel(QWidget):
         clear(self.side.layout())
         self.weights, self.shares, self.kept = {}, {}, self._now()
 
+        self.robot = RobotCheck(self.actions)
+        page.addWidget(self.robot)
         page.addWidget(text("Reward", "heading"))
         self.sum = text("", "muted", wrap=True)
         page.addWidget(self.sum)
