@@ -95,7 +95,7 @@ def test_walks_with_the_starting_gait():
             assert np.isfinite(s.observation).all() and np.abs(s.observation).max() <= 5
         m, weights = env.measures(), np.array([r.weight for r in env.info.rewards])
         assert s.timeout and not s.ended
-        assert 0.3 < m["Speed"] < 0.5 and m["Step length"] > 1.3 and m["Slipping"] < 0.9 and m["Tripod"] > 0.5
+        assert 0.4 < m["Speed"] < 0.55 and m["Step length"] > 1.8 and m["Slipping"] < 0.15 and m["Tripod"] > 0.55
         assert set(m) == {x.name for x in env.info.measures}
         walking = paid @ weights
         assert np.array_equal(env.reset(4), first), "the same seed must give the same start"
