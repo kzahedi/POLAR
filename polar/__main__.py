@@ -27,6 +27,16 @@ def main(arguments: list[str] | None = None) -> int:
     delete.add_argument("run", help="name of the run")
     delete.add_argument("what", choices=("recordings", "policies", "set aside"), help='"set aside" is what was learned after the last saved state before a crash')
     delete.add_argument("--keep", type=int, default=0, help="so many recordings or policies stay (0)")
+    for name, text in (("archive", "take a run out of the list and keep everything"), ("bring-back", "bring a run back from the archive"), ("space", "show how large a run is and what takes the room"), ("delete-run", "put a whole run into the Trash, after a question")):
+        commands.add_parser(name, help=text, description=text.capitalize() + ".").add_argument("run", help="exact name of the run")
+    commands.add_parser("archived", help="show the runs in the archive", description="Shows the runs in the archive.")
+    rename = commands.add_parser("rename", help="give a run another name", description="Gives a run another name. Not while it works.")
+    rename.add_argument("run", help="exact name of the run")
+    rename.add_argument("to", help="the new name")
+    mark = commands.add_parser("mark", help="give a run a note or a star", description="Gives a run a note or a star, also while it works. Without either it shows both.")
+    mark.add_argument("run", help="exact name of the run")
+    mark.add_argument("--note", help='what you want to remember about it; "" takes the note away')
+    mark.add_argument("--star", action=argparse.BooleanOptionalAction, help="starred runs come first in the window")
     video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run in YARS, with its steps, its network and the learning curve. Needs ffmpeg.")
     video.add_argument("run", help="name of the run")
     video.add_argument("policies", nargs="+", help='numbers of updates, "best" or "newest"; from another run, with a caption and a sentence in the picture: "svenja-3:0=Her first steps=Her feet still slide"')
@@ -65,7 +75,10 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
         from polar.commands import Commands
 
-        found = Commands().do({"new": "new_run"}.get(command, command), given)
+        if command == "delete-run" and not _sure(Commands().about_run(given["run"])):
+            print("Nothing was deleted.")
+            return 1
+        found = Commands().do({"new": "new_run", "space": "about_run", "bring-back": "bring_back", "delete-run": "delete_run"}.get(command, command), given)
         if command == "status" and not given["run"]:
             _show_all(found)
         elif command in ("new", "start"):
@@ -76,6 +89,16 @@ def main(arguments: list[str] | None = None) -> int:
         print(e, file=sys.stderr)
         return 1
     return 0
+
+
+def _sure(run: dict) -> bool:
+    """Asks before a whole run goes to the Trash."""
+    best = "none yet" if run["best"] is None else f'{run["best"]:g}'
+    print(f'{run["run"]}\n  size         {run["megabytes"]:,.1f} MB\n  updates      {run["update"]:,}\n  best return  {best}')
+    try:
+        return input("Put this run into the Trash, with everything it has learned? Type yes: ").strip().lower() == "yes"
+    except EOFError:
+        return False
 
 
 def _show_all(found: dict) -> None:

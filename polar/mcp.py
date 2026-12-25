@@ -22,7 +22,7 @@ from polar.run.folder import Problem
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 WINDOW = Path.home() / ".polar" / "window.sock"
 ONLY_WINDOW = ("show", "picture")
-WITH_NAME = ("change", "add_loss", "delete")  # these write down who did it
+WITH_NAME = ("change", "add_loss", "delete", "rename")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
@@ -31,6 +31,7 @@ Learning takes minutes to days. Start or change something, tell the person, and 
 
 TEXT, WHOLE, NUMBER, SWITCH = ({"type": t} for t in ("string", "integer", "number", "boolean"))
 RUN = TEXT | {"description": "Name of the run. Empty: the one that is working, or else the newest."}
+EXACT = TEXT | {"description": "The exact name of the run, as in status. There is no default."}
 WHY = TEXT | {"description": "The reason, in one sentence. The person reads it next to the curves."}
 
 
@@ -105,6 +106,13 @@ TOOLS = {
     "delete": _tool("delete", "Deletes data of a run for good. POLAR never deletes anything by itself. Only use it if the person asked for exactly this.", {
         "what": TEXT | {"enum": ["recordings", "policies", "set aside"], "description": "recordings: recorded episodes. policies: the numbered ones; last and best stay. set aside: what was learned after the last saved state before a crash."},
         "run": RUN, "keep": WHOLE | {"description": "So many recordings or policies stay: the newest and some of the whole time before. 0 if not given."}, "why": WHY}, ("what", "run", "why"), reads=False, destroys=True),
+    "run_size": _tool("about_run", "How large a run is and what takes the room, its updates and its best result. Also for a run in the archive.", {"run": EXACT}, ("run",)),
+    "mark_run": _tool("mark", "Gives a run a note or a star, also while it works. Starred runs come first in the window.", {"run": EXACT, "note": TEXT | {"description": "Takes the place of the old note. An empty one takes it away."}, "star": SWITCH}, ("run",), reads=False),
+    "rename_run": _tool("rename", "Gives a run another name. Not while it works, is tested, filmed or shown live.", {"run": EXACT, "to": TEXT | {"description": "The new name"}}, ("run", "to"), reads=False),
+    "archive_run": _tool("archive", "Takes a run out of the list. Everything is kept, and bring_back_run brings it back. Not while it is used.", {"run": EXACT}, ("run",), reads=False),
+    "archived_runs": _tool("archived", "The runs in the archive."),
+    "bring_back_run": _tool("bring_back", "Brings a run back from the archive.", {"run": EXACT}, ("run",), reads=False),
+    "delete_run": _tool("delete_run", "Puts a whole run with everything it has learned and recorded into the Trash, from the list or the archive. Only use it if the person asked to delete exactly this run. If in doubt, tell them its size and best result from run_size and ask, or use archive_run.", {"run": EXACT}, ("run",), reads=False, destroys=True),
     "show": _tool("show", "Shows the person something in the window: a run and one of its tabs. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Task, Method, Learn, Episodes, Policy, Live or Compare"}}, reads=False),
     "picture": _tool("picture", "A picture of the window as it is now, or of one tab. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Empty: what the person sees now."}}),
 }
