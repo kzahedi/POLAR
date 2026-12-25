@@ -14,6 +14,8 @@ import numpy as np
 
 WORKING = ("starting", "copying", "running", "paused")  # states in which a runner should be there
 
+IN_USE = "in use.lock"  # held together by all who show or film a run, see Loan in polar/live.py
+
 NOT_STARTED = {"state": "stopped", "update": 0, "steps": 0, "episodes": 0, "simulators": 0, "working": 0, "lent": 0, "steps_per_second": 0.0, "pid": 0, "socket": "", "message": "Not started yet", "best": None, "time": 0.0}
 
 
@@ -135,11 +137,12 @@ class Lock:
     def __init__(self, folder: Path, name: str = "runner.lock"):
         self.path, self.file = folder / name, None
 
-    def take(self, seconds: float = 0.0) -> bool:
+    def take(self, seconds: float = 0.0, shared: bool = False) -> bool:
+        """Shared: with others who take it in the same way."""
         file, until = open(self.path, "a"), time.monotonic() + seconds
         while True:
             try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(file, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 self.file = file
                 return True
             except BlockingIOError:
@@ -159,8 +162,11 @@ def is_working(folder: Path) -> bool:
     if not (folder / "runner.lock").exists():
         return False
     lock = Lock(folder)
-    if lock.take():
-        lock.free()
+    try:
+        if lock.take():
+            lock.free()
+            return False
+    except FileNotFoundError:  # the run was moved away just now
         return False
     return True
 

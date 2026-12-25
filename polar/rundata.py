@@ -88,5 +88,10 @@ class RunData:
 
 def runs(folder: str | Path) -> list[Path]:
     """The runs in a folder, the newest first."""
-    found = [p.parent for p in Path(folder).glob("*/config.json")]
-    return sorted(found, key=lambda p: json.loads((p / "config.json").read_text()).get("created", ""), reverse=True)
+    found = {}
+    for p in Path(folder).glob("*/config.json"):
+        try:
+            found[p.parent] = json.loads(p.read_text()).get("created", "")
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # it was renamed or put away just now
+    return sorted(found, key=found.get, reverse=True)

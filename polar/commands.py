@@ -22,13 +22,14 @@ from typing import Any
 
 import numpy as np
 
-from polar import progress, rundata
+from polar import manage, progress, rundata
 from polar.run import changes
 from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
 NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
+NAMES += ("about_run", "mark", "rename", "archive", "archived", "bring_back", "delete_run")  # whole runs
 
 
 def root_folder() -> Path:
@@ -106,12 +107,12 @@ class Commands:
     def status(self, run: str = "") -> dict:
         """Without a run: all of them, the newest first. With one: how it is, with its last values."""
         if not run:
-            short = lambda p, s: {"run": p.name, "task": (c := read_json(p / "config.json"))["task"]["file"], "method": c["method"]["name"], **{k: s.get(k) for k in ("state", "update", "steps", "episodes", "simulators", "working", "steps_per_second", "message")}, "until": c.get("until")}
+            short = lambda p, s: {"run": p.name, "task": (c := read_json(p / "config.json"))["task"]["file"], "method": c["method"]["name"], **{k: s.get(k) for k in ("state", "update", "steps", "episodes", "simulators", "working", "steps_per_second", "message")}, "until": c.get("until")} | manage.marks(p)
             return {"folder": str(self.folder), "runs": [_short(short(p, true_status(p))) for p in self.runs()[:50]]}
         folder = self.path(run)
         config = read_json(folder / "config.json")
         last = rundata.RunData(folder).metrics[-1:]
-        return _short({"run": folder.name, "folder": str(folder), "task": config["task"]["file"], "method": config["method"]["name"], "until": config.get("until")} | true_status(folder) | {"last": last[0]["values"] if last else {}})
+        return _short({"run": folder.name, "folder": str(folder), "task": config["task"]["file"], "method": config["method"]["name"], "until": config.get("until")} | true_status(folder) | manage.marks(folder) | {"last": last[0]["values"] if last else {}})
 
     def tasks(self) -> dict:
         from polar.task import tasks
@@ -295,14 +296,41 @@ class Commands:
         write_json(folder / "config.json", config)  # last: with it the folder counts as a run
 
     def _name(self, name: str, task: str) -> str:
+        taken = manage.taken(self.folder)
         if not name:
             begin = re.sub(r"[^\w-]+", "-", Path(task).stem).strip("-") or "run"
-            return next(n for i in range(1, 100_000) if not (self.folder / (n := f"{begin}-{i}")).exists())
-        if not re.fullmatch(r"[\w][\w .+()-]{0,79}", name) or name != name.strip():
-            raise Problem(f'"{name}" cannot be the name of a run. Letters, numbers, spaces and - _ . + ( ) are possible')
-        if (self.folder / name).exists():
-            raise Problem(f'There is already a run "{name}"')
+            return next(n for i in range(1, 100_000) if (n := f"{begin}-{i}").lower() not in taken and not (self.folder / n).exists())
+        manage.check_name(name)
+        if name.lower() in taken or (self.folder / name).exists():
+            raise Problem(taken.get(name.lower()) or f'There is already a run "{name}"')
         return name
+
+    # -- whole runs, see polar/manage.py. They all want the exact name
+
+    def about_run(self, run: str) -> dict:
+        """Size, updates and best result, also of a run in the archive."""
+        return _short(manage.about(manage.find(self.folder, run)))
+
+    def mark(self, run: str, note: str | None = None, star: bool | None = None) -> dict:
+        """A note or a star, also while the run works."""
+        return manage.mark(manage.find(self.folder, run), note, star)
+
+    def rename(self, run: str, to: str, by: str = "person") -> dict:
+        return manage.rename(self.folder, manage.find(self.folder, run, archive=False), to, by)
+
+    def archive(self, run: str) -> dict:
+        """Takes a run out of the list. Everything is kept, and bring_back brings it back."""
+        return manage.archive(self.folder, manage.find(self.folder, run, archive=False))
+
+    def archived(self) -> dict:
+        return {"folder": str(manage.archive_folder(self.folder)), "runs": [_short({"run": p.name} | {k: v for k, v in true_status(p).items() if k in ("state", "update", "steps")} | manage.marks(p)) for p in manage.archived(self.folder)]}
+
+    def bring_back(self, run: str) -> dict:
+        return manage.bring_back(self.folder, manage.find(self.folder, run, archive=True))
+
+    def delete_run(self, run: str) -> dict:
+        """Puts a whole run into the Trash, from the list or the archive. Whoever calls this has asked the person before."""
+        return _short(manage.delete(self.folder, manage.find(self.folder, run)))
 
     def _check(self, config: dict) -> tuple:
         """Builds the method once, which finds whatever does not fit together."""
@@ -391,7 +419,7 @@ class Commands:
         return what
 
     def delete(self, what: str, run: str = "", keep: int = 0, by: str = "person", why: str = "") -> dict:
-        """The only way in which POLAR deletes data of a run: "recordings", "policies" (last and best stay) or "set aside". `keep`: so many files stay, the newest and some of the whole time before."""
+        """Deletes data of a run for good, which POLAR never does by itself: "recordings", "policies" (last and best stay) or "set aside". `keep`: so many files stay, the newest and some of the whole time before."""
         folder, keep = self.path(run), changes.number("keep", keep, 0, whole=True)
         if what not in ("recordings", "policies", Aside.NAME):
             raise Problem(f'"{what}" cannot be deleted; what can be: recordings, policies, {Aside.NAME}')

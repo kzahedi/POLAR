@@ -217,10 +217,18 @@ class Player:
 
 class Loan:
     """One simulator of the run, or if it rests, of another run that works. So there are never more of them than the
-    person has set. The run also takes it back by itself when this process is gone."""
+    person has set. The run also takes it back by itself when this process is gone. Until it is given back, the folder of the
+    run counts as in use and stays where it is, also if nothing had to be borrowed."""
 
     def __init__(self, folder: Path):
+        from polar.run.folder import IN_USE, Lock
+
         self.folder, self.number, self.socket = folder, 0, ""
+        self.using = Lock(folder, IN_USE)
+        try:
+            self.using.take(2, shared=True)
+        except OSError:
+            pass  # a folder that cannot be written cannot be moved either
 
     def take(self) -> bool:
         from polar.run.control import ask
@@ -248,6 +256,7 @@ class Loan:
         return False
 
     def give_back(self) -> None:
+        self.using.free()
         if not self.number:
             return
         from polar.run.control import ask
