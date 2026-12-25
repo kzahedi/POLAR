@@ -22,7 +22,7 @@ from polar.run.folder import Problem
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 WINDOW = Path.home() / ".polar" / "window.sock"
 ONLY_WINDOW = ("show", "picture")
-WITH_NAME = ("change", "add_loss", "delete")  # these write down who did it
+WITH_NAME = ("change", "add_loss", "delete", "test_policy", "test_series")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
@@ -31,6 +31,7 @@ Learning takes minutes to days. Start or change something, tell the person, and 
 
 TEXT, WHOLE, NUMBER, SWITCH = ({"type": t} for t in ("string", "integer", "number", "boolean"))
 RUN = TEXT | {"description": "Name of the run. Empty: the one that is working, or else the newest."}
+CONDITIONS = {"type": "object", "description": 'Other conditions than usual, only for robots in YARS: {"friction": 0.5, "slope": 5}. friction: grip of the ground compared with the robot file, 0.05 to 10. slope: degrees uphill, below 0 downhill, at most 30.'}
 WHY = TEXT | {"description": "The reason, in one sentence. The person reads it next to the curves."}
 
 
@@ -95,8 +96,15 @@ TOOLS = {
         "strongest": WHOLE | {"description": "How many connections for each layer, 30 if not given."},
         "rows": WHOLE | {"description": "How many states of a table, 100 if not given."},
     }),
-    "test_policy": _tool("test_policy", 'Lets a saved policy control the robot for some episodes without exploration and gives its returns and measures. Takes one simulator of a working run for that time. The same seed gives the same starts, so policies can be compared. "teacher" tests the starting gait.', {
-        "run": RUN, "policy": TEXT | {"description": '"best" if not given, "last", the number of an update, or "teacher"'}, "episodes": WHOLE | {"description": "5 if not given, at most 100."}, "seed": WHOLE}),
+    "test_policy": _tool("test_policy", 'Lets a saved policy control the robot for some episodes without exploration and gives its returns and measures. Takes one simulator of a working run for that time. The same seed gives the same starts, so policies can be compared. "teacher" tests the starting gait. The result is kept, see policy_tests.', {
+        "run": RUN, "policy": TEXT | {"description": '"best" if not given, "last", the number of an update, or "teacher"'}, "episodes": WHOLE | {"description": "5 if not given, at most 100."}, "seed": WHOLE, "conditions": CONDITIONS}, reads=False),
+    "test_series": _tool("test_series", "The same policy at several values of one condition, always from the same starts, as a table: how much does it depend on the grip of the ground? Only for robots in YARS. Takes one simulator of a working run for that time.", {
+        "condition": TEXT | {"enum": ["friction", "slope"]}, "values": {"type": "array", "items": NUMBER, "description": "2 to 12 values. Empty: 0.5, 0.75, 1, 1.5, 2 for friction, -10, -5, 0, 5, 10 for slope."},
+        "run": RUN, "policy": TEXT | {"description": 'As for test_policy, "best" if not given'}, "episodes": WHOLE | {"description": "For each value, 2 if not given."}, "seed": WHOLE, "conditions": CONDITIONS}, ("condition",), reads=False),
+    "policy_tests": _tool("policy_tests", "The kept results of test_policy and test_series, also those that the person asked for in the window, the oldest first, and how far a test is that is going on.", {"run": RUN, "last": WHOLE | {"description": "How many, 10 if not given."}}),
+    "cancel_test": _tool("cancel_test", "Ends a test_policy or test_series that is going on. Of a series the values that are done are kept.", {"run": RUN}, reads=False),
+    "export_policy": _tool("export_policy", "Makes a folder with everything that is needed to use a policy without POLAR: weights, names, ranges and scaling of the inputs, the commands and what happens to them before the motors, and an example in Python that needs only numpy. Overwrites nothing.", {
+        "run": RUN, "policy": TEXT | {"description": '"best" if not given, "last" or the number of an update'}, "to": TEXT | {"description": "Full path of a new folder. Empty: one in the folder exports beside the runs."}}, reads=False),
     "tests": _tool("tests", "The tests without exploration that a run makes by itself every so many updates, always from the same starts, and whether the run has levelled off. The best way to see how good it is.", {
         "run": RUN, "names": {"type": "array", "items": TEXT, "description": 'Such as ["return", "measure: Slipping*", "reward: *"]. Empty: return, length and measures.'}, "last": WHOLE | {"description": "How many, 40 if not given."}}),
     "random_starts": _tool("random_starts", "Compares runs that were made together with several random starts: mean, lowest and highest of their tests.", {

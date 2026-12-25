@@ -305,3 +305,14 @@ def test_the_words_for_svenja_say_how_commands_are_smoothed():
     smooth, torque, damping = task.explain_commands()
     assert f"{1 - np.exp(-2 / (task.steps_per_second * 0.04)):.6g}" in smooth and "torque" in torque and "2 rad/s" in damping
     assert load_task("pole")().explain_commands() == [] and describe(load_task("svenja")).uses_yars
+
+
+def test_in_the_terminal(c, monkeypatch, capsys):
+    from polar import __main__, commands
+
+    monkeypatch.setattr(commands, "runs_folder", lambda: c.folder)
+    assert __main__.main(["test", "toy", "last", "--series", "friction", "--values", "0.5", "2", "--episodes", "1", "--slope", "-3"]) == 0
+    out = capsys.readouterr().out
+    assert "grip" in out and "0.4" in out and "1.6" in out and "ended, 0.5: 1 x time is up" in out
+    assert __main__.main(["test", "toy", "--friction", "99"]) == 1 and "0.05 to 10" in capsys.readouterr().err
+    assert __main__.main(["export", "toy", "last"]) == 0 and "policy.py" in capsys.readouterr().out

@@ -20,6 +20,8 @@ The runner lives on when the window closes. The window only reads files and send
 - `load_task(path_or_name) -> type[Task]`: a file, or the name of a built-in task ("pole", "svenja"). `tasks() -> list[(name, path, text)]`.
 - `describe(task_class, settings: dict | None = None) -> TaskInfo`, without starting a simulator.
 - `make_env(task_class, settings: dict | None = None, window: bool = False) -> Env`.
+- `polar/conditions.py`: what can be different in a test of a policy, friction and slope, written into the copy of the robot file with which YARS starts (`alter` of `Yars`). A slope is gravity that is turned, against the direction `ahead` of the task. YARS takes no force from outside, so there is no push.
+- `explain_commands()` of a task says in words what its function `command` does, for an exported policy.
 - Where YARS is: environment variable `POLAR_YARS`, else `"yars"` in `~/.polar/settings.json`, else `yars` on the PATH.
 
 ## Policies: `polar/policy.py` (numpy only, no torch)
@@ -30,6 +32,8 @@ The runner lives on when the window closes. The window only reads files and send
 - `policy.layers() -> list[(weights (from, to), bias)]` and `policy.critic_layers()`; `policy.table() -> p(a|s)` (states, actions), `policy.q()`, `policy.visits()`.
 - `policy.influence(observation) -> (actions, observations)`: gradient of the mean commands; `policy.attention(observation)`: gradient of the value.
 - `policy.without(observations=[], neurons=[(layer, index)], hold={index: value}) -> Policy`: a changed copy for experiments.
+
+- `polar/export.py` puts a policy into a folder for use without POLAR. `polar/export_example.py` is the example in it and may only need numpy.
 
 ## Methods: `polar/methods/`, `polar/losses.py`
 
@@ -46,7 +50,7 @@ The runner lives on when the window closes. The window only reads files and send
 - `python -m polar run <folder>` starts or continues a run; `polar` opens the window; `polar mcp`; `polar new …` for a run without the window.
 - The learner hands out pieces of work of `piece` steps (250) to the actors that are there until `m.wanted()` is reached, waits for all, updates, publishes the new policy. An actor keeps its robot between pieces. So the number of simulators changes the speed, and the results only by chance: an episode goes on in the simulator where it began. More: started at once, get work when ready. Fewer: an actor finishes its piece and closes. A crashed one is replaced and its piece is done again.
 - Commands over the control socket of a run (Unix socket in a folder only this user can open, `status.json` names it), one JSON line each way: `{"do": ..., "with": {...}}` → `{"done": ...}` or `{"problem": "..."}`. `pause`, `continue`, `stop` (saves), `change` (`settings`, `losses`, `rewards`, `simulators`), `add_loss`, `lend` / `give_back` (one simulator for Live), `save_policy`, `ping`.
-- `polar/commands.py`, class `Commands(runs_folder)`: everything that the window and MCP can do, without Qt: `status`, `tasks`, `task`, `methods`, `method`, `new_run`, `start`, `pause`, `continue_`, `stop`, `settings`, `change`, `metrics`, `episodes`, `policies`, `policy`, `test_policy`, `tests`, `random_starts`, `log`. Returns JSON. The window calls it too, and adds `show` and `picture`.
+- `polar/commands.py`, class `Commands(runs_folder)`: everything that the window and MCP can do, without Qt: `status`, `tasks`, `task`, `methods`, `method`, `new_run`, `start`, `pause`, `continue_`, `stop`, `settings`, `change`, `metrics`, `episodes`, `policies`, `policy`, `test_policy`, `test_series`, `cancel_test`, `policy_tests`, `export_policy`, `tests`, `random_starts`, `log`. Returns JSON. The window calls it too, and adds `show` and `picture`.
 
 ## The folder of a run
 
@@ -58,6 +62,7 @@ The runner lives on when the window closes. The window only reads files and send
 | `status.json` | `{"state": "starting" / "copying" / "running" / "paused" / "stopped" / "finished" / "problem", "update", "steps", "episodes", "simulators": wanted, "working": now, "lent", "steps_per_second", "pid", "socket", "message", "time"}` |
 | `metrics.jsonl` | for each update `{"update", "steps", "time", "values": {metric: number}}`. Always there: `return`, `episode length`, `steps per second`, `simulators`, `reward: <term>` (weighted sum per episode), `measure: <name>`; then those of the method |
 | `tests.jsonl` | tests without exploration: `{"update", "steps", "time", "episodes", "ends": {reason: number}, "seconds", "values"}`, with the names of `metrics.jsonl` |
+| `policy_tests.jsonl` | tests that a person or Claude asked for (`polar/tester.py`): `{"time", "by", "policy", "update", "episodes", "seed", "conditions": only what is unusual, "series": name of a condition or "", "rows": [{"value", "mean", "episodes"}], "cancelled"?}`, one row or one for each value of the series. The runner never touches it |
 | `episodes.jsonl` | `{"episode", "steps", "update", "actor", "length", "return", "ended", "rewards": {term: unweighted sum}, "measures": {}, "recording"?: file}`; `"teacher": true` for walks of the teacher |
 | `changes.jsonl` | `{"time", "steps", "update", "by": "person" / "claude" / "polar", "what": {path: [old, new]}, "why"?}` |
 | `policies/` | `00000120.npz` (number of the update) at intervals, `best.npz`, `last.npz` |
@@ -69,5 +74,6 @@ The runner lives on when the window closes. The window only reads files and send
 
 - `app.py`: the window, list of runs, tabs, a timer that refreshes. `forms.py`: forms from `Setting` and `Term`. `plots.py`: curves. `door.py`: the socket for MCP.
 - A panel is a `QWidget` with `title`, `show_run(run: RunData | None)` when another run is chosen, `refresh()` about once a second while it is visible and there is something new. It never waits for anything: whatever takes longer than 20 ms runs elsewhere. A panel may take `actions`, `commands` or `folder` in its constructor (passed by name); the window calls its `close()` at the end.
+- A field of a widget must not have the name of a virtual function of Qt, such as `metric` or `event`: Qt then calls the field. A test looks for them.
 - Task, Method, Learn, Compare in `task_panel.py`, `method_panel.py`, `learn_panel.py`, `compare_panel.py`. Policy, Episodes, Live in `policy_panel.py`, `episodes_panel.py`, `live_panel.py`, and `polar/live.py` for the player process.
 - `python -m polar.fake <folder>` makes a run with invented data in this format, to work on the window without a robot.

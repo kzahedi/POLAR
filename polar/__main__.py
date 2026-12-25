@@ -36,6 +36,18 @@ def main(arguments: list[str] | None = None) -> int:
     video.add_argument("--views", nargs="+", default=["front", "side", "top"], choices=("front", "side", "top", "low"), help="one view, or three: a large one and two small ones (front side top)")
     video.add_argument("--slow", type=float, default=1.0, help="slow motion: 4 is four times slower (1)")
     video.add_argument("--title", default="", help="the words at the top")
+    test = commands.add_parser("test", help="test a policy, also with less friction or uphill", description="Lets a saved policy act without random tries and shows its measures. The result is kept with the run. Ctrl+C ends it.")
+    test.add_argument("run", help="name of the run")
+    test.add_argument("policy", nargs="?", default="best", help='"best", "last", the number of an update, or "teacher" (best)')
+    test.add_argument("--episodes", type=int, help="how many, for each value of a series (5, in a series 2)")
+    test.add_argument("--friction", type=float, help="grip of the ground compared with the robot file (1)")
+    test.add_argument("--slope", type=float, help="degrees uphill, below 0 downhill (0)")
+    test.add_argument("--series", choices=("friction", "slope"), help="several values of this, one after the other")
+    test.add_argument("--values", type=float, nargs="+", help="the values of the series")
+    export = commands.add_parser("export", help="use a policy without POLAR", description="Makes a folder with the numbers of a policy, all names and ranges, and an example that needs only numpy.")
+    export.add_argument("run", help="name of the run")
+    export.add_argument("policy", nargs="?", default="best", help='"best", "last" or the number of an update (best)')
+    export.add_argument("--to", default="", help="a new folder (one in the folder exports of POLAR)")
     run = commands.add_parser("run", help="work on a run here, until it is stopped with Ctrl+C", description="Works on a run in this terminal. Ctrl+C saves it and ends it.")
     run.add_argument("folder", help="the folder of the run")
     commands.add_parser("mcp", help="let Claude use POLAR (Model Context Protocol)", description="Speaks the Model Context Protocol on standard input and output. Meant to be started by Claude.")
@@ -65,7 +77,10 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
         from polar.commands import Commands
 
-        found = Commands().do({"new": "new_run"}.get(command, command), given)
+        if command == "test":
+            _show_test(_test(Commands(), given))
+            return 0
+        found = Commands().do({"new": "new_run", "export": "export_policy"}.get(command, command), given)
         if command == "status" and not given["run"]:
             _show_all(found)
         elif command in ("new", "start"):
@@ -76,6 +91,26 @@ def main(arguments: list[str] | None = None) -> int:
         print(e, file=sys.stderr)
         return 1
     return 0
+
+
+def _test(commands, given: dict) -> list[tuple[str, dict]]:
+    """The heads and values of the columns."""
+    what = {"run": given["run"], "policy": given["policy"], "conditions": {n: given[n] for n in ("friction", "slope") if given[n] is not None}} | ({"episodes": given["episodes"]} if given["episodes"] else {})
+    if given["series"]:
+        return [(f'{r["value"]:g}', r) for r in commands.test_series(given["series"], given["values"], **what)["table"]]
+    return [("mean", commands.test_policy(**what)["mean"])]
+
+
+def _show_test(columns: list[tuple[str, dict]]) -> None:
+    show = lambda name, values: print(f"{name:26}" + "".join(f"{v:>12}" for v in values))
+    number = lambda v: "none" if v is None else f"{v:.4g}"
+    show("", [head for head, _ in columns])
+    show("return", [number(c["return"]) for _, c in columns])
+    show("length", [number(c["length"]) for _, c in columns])
+    for name in columns[0][1]["measures"]:
+        show(name, [number(c["measures"][name]) for _, c in columns])
+    for head, c in columns:
+        print(f"ended, {head}: " + ", ".join(f"{n} x {reason}" for reason, n in c["ends"].items()))
 
 
 def _show_all(found: dict) -> None:

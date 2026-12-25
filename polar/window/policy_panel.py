@@ -1,4 +1,4 @@
-"""What the agent has learned: its network with weights, or its table p(a|s), for any saved policy."""
+"""What the agent has learned: its network with weights, or its table p(a|s), for any saved policy. And how well it does in a test."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .view_model import Saved, Steps, recording, saved
 from .view_network import NetworkView
 from .view_parts import Ranked, brief
 from .view_table import TableView
+from .view_trial import TrialView
 from .widgets import Segments, button, column, row, text
 
 NEAR_ZERO = 0.01  # of the largest weight of the layer
@@ -46,8 +47,9 @@ def fill(box: QComboBox, words: list[str], keep: str | None = None) -> None:
 class PolicyPanel(QWidget):
     title = "Policy"
 
-    def __init__(self):
+    def __init__(self, actions=None):
         super().__init__()
+        self.actions = actions
         self.run: RunData | None = None
         self.policy: Policy | None = None
         self.other: Policy | None = None
@@ -60,10 +62,12 @@ class PolicyPanel(QWidget):
         self.which.currentIndexChanged.connect(lambda _: self._load())
         self.against = chooser("Shows how the weights changed since then", 140)
         self.against.currentIndexChanged.connect(lambda _: self._load())
+        self.what = Segments([("look", "Look"), ("test", "Test")], "look")
+        self.save_as = button("Export", clicked=self._export, tip="Makes a folder with this policy for use without POLAR: numbers, names, ranges, and an example that needs only numpy")
         self.net = Segments([("policy", "Policy"), ("critic", "Critic")], "policy")
         self.kind = Segments([("structure", "Structure"), ("weights", "Weights"), ("map", "Map")], "structure")
         self.numbers = Segments([("p", "p(a|s)"), ("q", "Q(s, a)")], "p")
-        for s in (self.net, self.kind, self.numbers):
+        for s in (self.what, self.net, self.kind, self.numbers):
             s.changed.connect(lambda _: self._show())
             s.setMinimumWidth(s.sizeHint().width())
         self.search = QLineEdit(placeholderText="Search the states")
@@ -74,10 +78,10 @@ class PolicyPanel(QWidget):
         self.pages, self.sides = QStackedWidget(), []
         self.empty = text("Choose a run", "muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for page in (self.empty, self._structure_page(), self._weights_page(), self._map_page(), self._table_page()):
+        for page in (self.empty, self._structure_page(), self._weights_page(), self._map_page(), self._table_page(), self._test_page()):
             self.pages.addWidget(page)
-        top = row(self.which, self.kind, self.net, self.numbers, self.search, None, gap=theme.GAP)
-        second = row(self.about, self.since, self.against, gap=theme.GAP)
+        top = row(self.which, self.what, self.kind, self.net, self.numbers, self.search, None, gap=theme.GAP)
+        second = row(self.about, self.since, self.against, self.save_as, gap=theme.GAP)
         second.setStretch(0, 1)
         self.setLayout(column(top, second, self.pages, gap=8, margins=(0, theme.GAP, 0, 0)))
         self.layout().setStretch(2, 1)
@@ -164,6 +168,15 @@ class PolicyPanel(QWidget):
         page.setLayout(column(self.table))
         return page
 
+    def _test_page(self) -> QWidget:
+        self.tests = TrialView(self.actions)
+        return self.tests
+
+    def _export(self) -> None:
+        file = self._path(self.which)
+        if file and self.run:
+            self.actions.do(self, "export_policy", lambda found: self.actions.tell(f"Update {found['update']:,} is in the folder {found['folder']}"), run=str(self.run.folder), policy=file.stem)
+
     # The run
 
     def show_run(self, run: RunData | None) -> None:
@@ -172,6 +185,7 @@ class PolicyPanel(QWidget):
         self.which.setCurrentIndex(0)
         self.which.blockSignals(False)
         self.against.setCurrentIndex(0)
+        self.tests.show_run(run)
         self.refresh()
 
     def refresh(self) -> None:
@@ -203,15 +217,21 @@ class PolicyPanel(QWidget):
         seen = (str(one), now and now[0], str(two), before and before[0])
         if seen == self._seen:
             return
+        self.tests.show_policy(one.stem if now else "")
         self._seen, self.policy, self.other = seen, now and now[1], before and before[1]
         self._show()
 
     # Drawing
 
-    def _bar(self, network: bool, table: bool) -> None:
+    def _bar(self, network: bool, table: bool, test: bool = False) -> None:
         for w, on in ((self.which, network or table), (self.kind, network), (self.net, network and self.kind.value != "map"), (self.numbers, table), (self.search, table),
                       (self.since, network or table), (self.against, network or table), (self.about, network or table)):
             w.setVisible(on)
+        self.what.setVisible(network or table or test)
+        self.save_as.setVisible((network or table or test) and self.actions is not None)
+        if test:
+            self.which.setVisible(True)
+            self.about.setVisible(True)
         for w in (self.since, self.against):
             w.setVisible((network and self.kind.value != "map") or table)
 
@@ -221,6 +241,11 @@ class PolicyPanel(QWidget):
             self._bar(False, False)
             self.empty.setText("Choose a run to see its policy" if self.run is None else "No policy is saved yet. The first one appears here by itself.")
             return self.pages.setCurrentIndex(0)
+        if self.what.value == "test":
+            self._bar(False, False, True)
+            self.about.setText(f"Update {p.version:,}.  The policy acts without random tries, always from the same starts. The run learns nothing from it.")
+            self.about.setToolTip("")
+            return self.pages.setCurrentIndex(5)
         if p.kind == "table":
             self._bar(False, True)
             self.pages.setCurrentIndex(4)

@@ -95,6 +95,12 @@ def test_a_whole_run_without_the_window(claude, home):
     assert claude.tool("stop", when=1)[1].startswith('"stop" does not know "when"')
     wait_for(lambda: claude.tool("status", run="r")["update"] >= 3)
     assert claude.tool("test_policy", policy="last", episodes=2)["mean"]["return"] > 0
+    kept = claude.tool("policy_tests")
+    assert kept["going_on"] is None and [(t["by"], t["policy"]) for t in kept["tests"]] == [("claude", "last")]
+    assert claude.tool("cancel_test") == {"run": "r", "cancelled": False}
+    assert claude.tool("test_series", condition="friction")[1].startswith('There is no condition "friction" for this task')
+    exported = claude.tool("export_policy", policy="last")
+    assert Path(exported["folder"]).parent == (home / "POLAR" / "exports").resolve() and "policy.py" in exported["files"]
     assert len(claude.tool("metrics", names=["return"], points=2)["values"]["return"]) == 2
     assert claude.tool("policy")["layers"]
     changed = claude.tool("log")["changes"]
