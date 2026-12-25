@@ -157,7 +157,8 @@ class Runner:
     def _same_task_file(self) -> None:
         """The run keeps a copy of its task file. If the file has been changed since, that is written down and the old copy stays too."""
         copy, now = self.folder / "task.py", self.task_class.file().read_bytes()
-        if copy.exists() and copy.read_bytes() != now:
+        self.new_task_file = copy.exists() and copy.read_bytes() != now
+        if self.new_task_file:
             last = last_line(self.folder / "metrics.jsonl")
             old = f"task until step {last.get('steps', 0)}.py"
             copy.rename(self.folder / old)
@@ -209,6 +210,8 @@ class Runner:
             self.method.change({n: v for n, v in self.config["method"]["settings"].items() if settings.get(n) != v})
             for name, value in s.items():
                 setattr(self, name, value)
+            if self.new_task_file:
+                self.best = Best()  # the same reward may mean something else now
         # what came after the last saved state is learned again, so it must not be there twice
         cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update)
         cut(self.folder / "episodes.jsonl", lambda line: line["episode"] < self.episodes)

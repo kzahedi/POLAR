@@ -131,13 +131,14 @@ class Svenja(Task):
         v = self.vy / self.top_speed
         return max(-1.0, min(1.0, v) - max(0.0, v - 1.33))
 
-    @reward(-0.6)
+    @reward(-1.5)
     def sliding_feet(self) -> float:
-        """Sliding of the feet on the ground compared with the speed of the body, half the average, half the worst foot. 0.5 if a foot slides half as fast as the body, never more than 1."""
+        """Sliding of the feet on the ground compared with the speed of the body, half the average, half the worst foot. 0.33 if a foot slides half as fast as the body, 1 from one and a half times as fast."""
         # Whoever is within 1 cm of the ground counts as standing, so trembling or hovering feet do not get around it.
-        # Standing still slides nothing, but then "forward" is missing.
-        g, against = self.gait, max(0.2, self.pace)
-        slides = [v / (v + 0.5 * against) for v, now, h in zip(g.slide.tolist(), g.now, g.bottom.tolist()) if now or h < 0.01]
+        # Standing still slides nothing, but then "forward" is missing. It rises evenly: a curve that flattens
+        # early gives feet that slide much hardly any reason to slide a little less.
+        g, most = self.gait, 1.5 * max(0.2, self.pace)
+        slides = [min(1.0, v / most) for v, now, h in zip(g.slide.tolist(), g.now, g.bottom.tolist()) if now or h < 0.01]
         return (sum(slides) / len(slides) + max(slides)) / 2 if slides else 0.0
 
     @reward(-0.3)
