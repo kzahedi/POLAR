@@ -179,6 +179,11 @@ class Svenja(Task):
         moves = zip(g.slide.tolist(), g.bottom.tolist())
         return sum(min(1.0, v / self.top_speed) * min(1.0, max(0.0, 1 - h / 0.1)) for v, h in moves) / 6
 
+    @reward(-0.3)
+    def high_feet(self) -> float:
+        """Feet that swing higher than 20 cm. An ant hardly lifts them; she needs just enough to swing clear of the ground."""
+        return sum(min(1.0, max(0.0, h - 0.2) / 0.4) for h in self.gait.bottom.tolist()) / 6
+
     @reward(0.4)
     def tripod_rhythm(self) -> float:
         """How well the feet stand and swing in two groups of three, in time with her clock. Counts only as far as she walks."""

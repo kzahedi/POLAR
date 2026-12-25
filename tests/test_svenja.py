@@ -159,3 +159,13 @@ def test_a_late_foot_earns_more_the_lower_it_is():
         g.down[0], g.bottom[0] = False, height
         earned.append(task.tripod_rhythm())
     assert earned == sorted(earned) and earned[0] == pytest.approx(2 / 3) and earned[-1] < 0.85
+
+
+def test_only_high_feet_cost():
+    task = load_task("svenja")({})
+    task.gait = walk()
+    paid = []
+    for height in (0.0, 0.2, 0.4, 0.6, 2.0):
+        task.gait.bottom = np.full(6, height)
+        paid.append(task.high_feet())
+    assert paid == pytest.approx([0, 0, 0.5, 1, 1])
