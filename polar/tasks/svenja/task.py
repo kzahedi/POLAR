@@ -25,7 +25,7 @@ class Svenja(Task):
         Setting("top_speed", "number", 0.45, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False),
         Setting("smoothing", "number", 0.16, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False),
         Setting("joint_speed", "number", 0.5, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False),
-        Setting("gait_kind", "choice", "calculated", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "simple"), live=False),
+        Setting("gait_kind", "choice", "calculated", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
@@ -33,28 +33,70 @@ class Svenja(Task):
     # Her body is its own mirror image, and the ranges of the joints on the left and on the right are too.
     mirrored = ("tilt sideways", "turned", "speed sideways")
 
-    # The calculated gait. The lowest point of each foot stands still on the ground for 0.6 of the round, 1.3 m long, while
+    # The calculated gaits. The lowest point of each foot stands still on the ground for 0.6 of the round, 1.3 m long, while
     # the body moves on at 0.49 m/s. Each joint is a constant and four waves (cosine, sine), -1..1. The round begins with the landing.
-    paths = (
-        (  # front: hip to and fro, hip down, knee, ankle
-            (-0.506, 0.28, 0.11, 0.033, -0.068, -0.009, -0.001, 0.004, -0.005),
-            (0.169, 0.445, 0.235, 0.218, 0.063, 0.103, 0.002, -0.004, -0.055),
-            (0.365, 0.447, 0.1, 0.075, -0.095, 0.006, -0.028, 0.037, 0.001),
-            (0.24, -0.222, 0.454, 0.116, 0.051, 0.055, -0.139, 0.093, 0.019),
+    paths = {
+        "calculated": (
+            (  # front: hip to and fro, hip down, knee, ankle
+                (-0.506, 0.28, 0.11, 0.033, -0.068, -0.009, -0.001, 0.004, -0.005),
+                (0.169, 0.445, 0.235, 0.218, 0.063, 0.103, 0.002, -0.004, -0.055),
+                (0.365, 0.447, 0.1, 0.075, -0.095, 0.006, -0.028, 0.037, 0.001),
+                (0.24, -0.222, 0.454, 0.116, 0.051, 0.055, -0.139, 0.093, 0.019),
+            ),
+            (  # centre: hip to and fro, hip down, knee, ankle
+                (0.066, 0.282, 0.083, 0.036, -0.06, -0.002, -0.004, 0.011, -0.004),
+                (0.432, 0.118, 0.106, 0.124, 0.032, 0.038, -0.05, -0.052, -0.025),
+                (0.855, 0.009, -0.124, 0.035, 0.001, -0.004, -0.026, 0.014, 0.013),
+                (-0.293, -0.501, 0.166, 0.104, 0.149, 0.039, -0.054, 0.147, 0.047),
+            ),
+            (  # rear: hip to and fro, hip down, knee, ankle
+                (0.49, 0.392, 0.063, 0.078, -0.088, -0.01, -0.025, -0.001, -0.002),
+                (-0.523, -0.875, -0.069, 0.115, 0.175, 0.024, -0.075, 0.021, 0.01),
+                (-0.042, -0.708, -0.24, -0.09, 0.262, -0.008, 0.013, -0.062, 0.042),
+                (-0.051, 0.326, 0.405, 0.051, 0.159, 0.06, 0.005, -0.09, -0.003),
+            ),
         ),
-        (  # centre: hip to and fro, hip down, knee, ankle
-            (0.066, 0.282, 0.083, 0.036, -0.06, -0.002, -0.004, 0.011, -0.004),
-            (0.432, 0.118, 0.106, 0.124, 0.032, 0.038, -0.05, -0.052, -0.025),
-            (0.855, 0.009, -0.124, 0.035, 0.001, -0.004, -0.026, 0.014, 0.013),
-            (-0.293, -0.501, 0.166, 0.104, 0.149, 0.039, -0.054, 0.147, 0.047),
+        "low": (
+            (  # front: hip to and fro, hip down, knee, ankle
+                (-0.578, 0.281, 0.119, 0.033, -0.071, -0.008, 0.001, 0.004, -0.005),
+                (0.118, 0.548, 0.134, 0.129, -0.072, 0.044, 0.021, -0.032, -0.039),
+                (0.334, 0.446, 0.084, 0.094, -0.075, -0, -0.037, 0.044, 0.006),
+                (0.301, -0.26, 0.239, 0.096, 0.132, 0.026, -0.119, 0.151, 0.042),
+            ),
+            (  # centre: hip to and fro, hip down, knee, ankle
+                (0.065, 0.279, 0.092, 0.039, -0.058, -0.002, -0.004, 0.011, -0.003),
+                (0.484, 0.156, 0.003, 0.07, -0.012, 0.014, -0.027, -0.043, -0.024),
+                (0.849, 0.016, -0.116, 0.041, 0.004, 0.001, -0.035, 0.008, 0.014),
+                (-0.184, -0.52, 0.163, 0.076, 0.174, 0.046, -0.055, 0.128, 0.073),
+            ),
+            (  # rear: hip to and fro, hip down, knee, ankle
+                (0.453, 0.396, 0.066, 0.08, -0.087, -0.009, -0.025, -0, -0.001),
+                (0.135, -0.87, -0.248, 0.004, 0.173, 0.025, -0.023, 0.037, 0.016),
+                (0.021, -0.694, -0.307, -0.119, 0.24, -0.008, 0.008, -0.067, 0.022),
+                (-0.212, 0.406, 0.273, -0.014, 0.048, 0.001, 0.008, -0.096, -0.01),
+            ),
         ),
-        (  # rear: hip to and fro, hip down, knee, ankle
-            (0.49, 0.392, 0.063, 0.078, -0.088, -0.01, -0.025, -0.001, -0.002),
-            (-0.523, -0.875, -0.069, 0.115, 0.175, 0.024, -0.075, 0.021, 0.01),
-            (-0.042, -0.708, -0.24, -0.09, 0.262, -0.008, 0.013, -0.062, 0.042),
-            (-0.051, 0.326, 0.405, 0.051, 0.159, 0.06, 0.005, -0.09, -0.003),
+        "low and quick": (
+            (  # front: hip to and fro, hip down, knee, ankle
+                (-0.538, 0.335, 0.146, 0.052, -0.128, -0.049, -0.019, -0.002, 0.012),
+                (0.029, 0.546, 0.462, 0.235, -0.155, -0.049, -0.058, 0.069, -0.012),
+                (0.041, 0.595, -0.063, 0.087, -0.165, -0.029, -0.059, -0.034, 0.005),
+                (-0.204, 0, -0.412, 0.033, -0.027, 0.013, -0.103, -0.164, 0.036),
+            ),
+            (  # centre: hip to and fro, hip down, knee, ankle
+                (-0.07, 0.413, 0.068, 0.036, -0.117, -0.03, -0.013, 0.003, 0.004),
+                (-0.057, 0.1, 0.001, 0.065, -0.035, -0.006, -0.059, -0.067, -0),
+                (0.02, -0.074, -0.117, 0.023, 0.05, 0.016, 0.013, 0.065, -0.002),
+                (0.16, -0.436, 0.258, 0.106, 0.237, 0.082, 0.08, 0.268, -0.015),
+            ),
+            (  # rear: hip to and fro, hip down, knee, ankle
+                (0.583, 0.406, 0.065, 0.095, -0.117, -0.024, -0.053, -0.014, -0.002),
+                (-0.11, -0.775, -0.364, 0.033, 0.263, -0.054, 0.094, 0.024, 0.02),
+                (-0.151, -0.862, -0.064, -0.129, 0.213, 0.109, -0.087, 0.007, 0.019),
+                (-0.177, 0.206, 0.617, -0.046, -0.119, 0.171, -0.214, -0.022, -0.004),
+            ),
         ),
-    )
+    }
 
     # The simple gait, for front, centre and rear legs. Everything in -1..1, the range of each joint.
     middle = (-0.06, 0.01, 0.19)  # where the hip swings around; more is further forward
@@ -307,11 +349,11 @@ class Svenja(Task):
     def teacher(self) -> np.ndarray:
         """Two groups of three legs take turns."""
         out = np.zeros(len(self._motor_values))
-        if self.gait_kind == "calculated":
+        if self.gait_kind in self.paths:
             for i in range(6):
                 a = 2 * pi * (self.turn(self.rhythm) + self.smoothing / self.rhythm + 0.5 * GROUP[i] - 0.45)
                 waves = (1, *(f(n * a) for n in range(1, 5) for f in (cos, sin)))
-                for joints, path in zip(self._motors, self.paths[i // 2]):
+                for joints, path in zip(self._motors, self.paths[self.gait_kind][i // 2]):
                     out[joints[i]] = sum(w * c for w, c in zip(waves, path))
             return np.clip(out, -1, 1)
         # The hip swings to and fro and lifts the leg on its way forward; knee and ankle keep still.
