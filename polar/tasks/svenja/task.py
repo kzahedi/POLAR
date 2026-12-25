@@ -27,6 +27,8 @@ class Svenja(Task):
         Setting("joint_speed", "number", 0.5, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False),
         Setting("control", "choice", "angle", "What a command to a joint means. angle: where it shall turn; it goes there with all its strength, whatever the load. torque: how hard it pushes, so it gives way to a larger load, like a muscle. For torque, YARS must have its torque control corrected", choices=("angle", "torque"), live=False),
         Setting("stiffness", "number", 0.05, "Only for torque: how hard the starting gait pulls a joint to its place, as a share of the full strength for each degree", 0.001, 1, unit="1/degree", live=False),
+        Setting("lower_strength", "number", 1.0, "How strong knees and ankles are, compared with the robot file. There they are 200 times weaker than the hips and cannot carry her; at 15 they reach 7 percent of the hips", 0.1, 100, live=False),
+        Setting("damping", "number", 1.0, "Only for torque: like a muscle, a joint holds the harder, the faster the load moves it, and pulls the weaker, the faster it turns itself. At 1 the full command turns a free joint at the joint speed. Without it (0) the joints rattle under her weight", 0, 5, live=False),
         Setting("strength", "number", 1.0, "How strong her muscles are, compared with the robot file", 0.05, 5, live=False),
         Setting("gait_kind", "choice", "simple", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
@@ -119,9 +121,10 @@ class Svenja(Task):
             for motor in joint.get("rotational", {"": joint}).values():
                 if "velocity_max" in motor:
                     motor["velocity_max"] = self.joint_speed
-                    motor["force_max"] *= self.strength
+                    motor["force_max"] *= self.strength * (self.lower_strength if joint["#tag"] == "hinge" else 1)
                     if self.control == "torque":
                         motor["type"] = "force"
+                        motor["friction"] = self.damping
                         if joint["#tag"] == "hinge":  # in YARS a positive torque makes the angle of a hinge smaller
                             m = motor["mapping"]
                             m["min"], m["max"] = m["max"], m["min"]
@@ -140,6 +143,7 @@ class Svenja(Task):
         joints = np.array([self.find(f"sensor {n}")[0] for n in names])
         half = [abs(self._sensor_values[j].real_high - self._sensor_values[j].real_low) / 2 for j in joints]
         self._own_joints, self._pull = joints, self.stiffness * np.array(half)
+        self._push = self.damping * np.radians(half) / self.joint_speed
         self._share = 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
         self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second)
 
@@ -364,24 +368,25 @@ class Svenja(Task):
 
     def teacher(self) -> np.ndarray:
         """Two groups of three legs take turns."""
-        return self._towards(self._gait())
+        return self._towards(self._gait(), (self._gait(0.02) - self._gait(-0.02)) / 0.04 if self.control == "torque" else 0.0)
 
-    def _towards(self, pose: np.ndarray) -> np.ndarray:
-        """The commands that bring the joints to these places. As torques: the further away, the harder, like a spring."""
-        return pose if self.control == "angle" else np.clip(self._pull * (pose - self.sensors[self._own_joints]), -1, 1)
+    def _towards(self, pose: np.ndarray, speed: np.ndarray | float = 0.0) -> np.ndarray:
+        """The commands that bring the joints to these places. As torques: the further away, the harder, like a spring, and what the planned speed needs against the damping."""
+        return pose if self.control == "angle" else np.clip(self._pull * (pose - self.sensors[self._own_joints]) + self._push * speed, -1, 1)
 
-    def _gait(self) -> np.ndarray:
-        """Where the starting gait wants the joints now, -1..1 of the range of each."""
+    def _gait(self, later: float = 0.0) -> np.ndarray:
+        """Where the starting gait wants the joints now, or some seconds later, -1..1 of the range of each."""
+        ahead = (self.smoothing + later) / self.rhythm  # the muscles follow a command later
         out = np.zeros(len(self._motor_values))
         if self.gait_kind in self.paths:
             for i in range(6):
-                a = 2 * pi * (self.turn(self.rhythm) + self.smoothing / self.rhythm + 0.5 * GROUP[i] - 0.45)
+                a = 2 * pi * (self.turn(self.rhythm) + ahead + 0.5 * GROUP[i] - 0.45)
                 waves = (1, *(f(n * a) for n in range(1, 5) for f in (cos, sin)))
                 for joints, path in zip(self._motors, self.paths[self.gait_kind][i // 2]):
                     out[joints[i]] = sum(w * c for w, c in zip(waves, path))
             return np.clip(out, -1, 1)
         # The hip swings to and fro and lifts the leg on its way forward; knee and ankle keep still.
-        p = 2 * pi * (self.turn(self.rhythm) + self.smoothing / self.rhythm)  # a little ahead, as the muscles follow later
+        p = 2 * pi * (self.turn(self.rhythm) + ahead)
         for i in range(6):
             a, k = p + pi * GROUP[i], i // 2
             hip, down, knee, ankle = (m[i] for m in self._motors)
