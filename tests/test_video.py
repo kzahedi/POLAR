@@ -92,3 +92,16 @@ def test_two_small_pictures_are_below_the_large_one(part, tmp_path):
     drawing.begin(part)
     image = drawing.frame(3)
     assert [image.pixelColor(x, y).name() for x, y in ((600, 400), (300, 880), (900, 880))] == ["#a09070", "#3060a0", "#a03060"]
+
+
+def test_an_explanation_is_in_the_large_picture(part):
+    from polar.video import ALONE, LEFT, TOP
+
+    drawing = Drawing("Walk")
+    drawing.begin(part)
+    before = drawing.frame(2)
+    part.explained = "Her feet still slide"
+    after = drawing.frame(2)
+    y = TOP + ALONE[1] - 60
+    assert after.pixelColor(LEFT + 5, y).lightness() < before.pixelColor(LEFT + 5, y).lightness()
+    assert after.pixelColor(LEFT + 5, y - 20) == before.pixelColor(LEFT + 5, y - 20)

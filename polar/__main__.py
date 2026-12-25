@@ -28,7 +28,7 @@ def main(arguments: list[str] | None = None) -> int:
     delete.add_argument("--keep", type=int, default=0, help="so many recordings or policies stay (0)")
     video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run in YARS, with its steps, its network and the learning curve. Needs ffmpeg.")
     video.add_argument("run", help="name of the run")
-    video.add_argument("policies", nargs="+", help='numbers of updates, "best" or "newest"; from another run and with a caption: "svenja-3:0=Her first steps"')
+    video.add_argument("policies", nargs="+", help='numbers of updates, "best" or "newest"; from another run, with a caption and a sentence in the picture: "svenja-3:0=Her first steps=Her feet still slide"')
     video.add_argument("--out", default="", help="the file (in the folder videos of POLAR)")
     video.add_argument("--seconds", type=float, default=12.0, help="for each policy (12)")
     video.add_argument("--fps", type=int, default=25, help="pictures per second (25)")

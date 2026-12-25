@@ -55,6 +55,7 @@ class Part:
     practice: float  # hours that the robot has walked up to here
     copied: bool
     caption: str = ""
+    explained: str = ""  # a sentence in the large picture
     slow: float = 1.0  # so many times slower than it was
     view: str = "front"
     small: tuple[Part, ...] = ()  # the same walk from elsewhere
@@ -167,11 +168,14 @@ class Drawing:
         places = [(LEFT, TOP, *(LARGE if part.small else ALONE))] + [(LEFT + k * (SMALL[0] + GAP), TOP + LARGE[1] + GAP, *SMALL) for k in range(len(part.small))]
         for one, (x, y, w, h) in zip((part, *part.small), places):
             p.drawImage(QRectF(x, y, w, h), QImage(str(one.pictures[number])))
-            if part.small:
+            if one is part and part.explained:
+                p.fillRect(QRectF(x, y + h - 64, w, 64), theme.tint(theme.BACKGROUND, 0.8))
+                self._text(p, x + w / 2, y + h - 23, part.explained, 26, theme.TEXT, middle=True)
+            elif part.small:
                 p.fillRect(QRectF(x, y + h - 34, self._width(VIEW_NAMES[one.view], 18) + 24, 34), theme.tint(theme.BACKGROUND, 0.75))
                 self._text(p, x + 12, y + h - 11, VIEW_NAMES[one.view], 18, theme.TEXT)
         if part.slow < 0.99 or part.slow > 1.01:
-            end = TOP + (LARGE if part.small else ALONE)[1]
+            end = TOP + (LARGE if part.small else ALONE)[1] - (64 if part.explained else 0)
             text, wide = f"{part.slow:g} times slower", self._width(f"{part.slow:g} times slower", 18)
             p.fillRect(QRectF(LEFT + LARGE[0] - wide - 24, end - 34, wide + 24, 34), theme.tint(theme.BACKGROUND, 0.75))
             self._text(p, LEFT + LARGE[0] - 12, end - 11, text, 18, theme.TEXT, right=True)
@@ -327,7 +331,7 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
 
 
 def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
-    """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps"."""
+    """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps=A sentence in the picture"."""
     if unknown := [v for v in views if v not in VIEWS]:
         raise Problem(f'There is no view "{unknown[0]}"; there are: {", ".join(VIEWS)}')
     if len(views) not in (1, 3):
@@ -342,7 +346,8 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".pictures-", dir=target.parent) as space:
         for k, which in enumerate(policies):
-            which, _, caption = which.partition("=")
+            which, _, words = which.partition("=")
+            caption, _, explained = words.partition("=")
             other, _, number = which.rpartition(":")
             source, walks = commands.path(other) if other else folder, []
             for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
@@ -355,6 +360,6 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
                 w.pictures, w.step_of = w.pictures[-shortest:], w.step_of[-shortest:]
             walks[0].small = tuple(walks[1:])
             parts.append(walks[0])
-            parts[-1].caption = caption
+            parts[-1].caption, parts[-1].explained = caption, explained
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
         return write(parts, target, title or f"{folder.name} learns to walk", fps, tell)
