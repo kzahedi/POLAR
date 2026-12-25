@@ -23,8 +23,8 @@ A program with a window in which a person picks a reinforcement learning method 
 
 | | For | Against |
 |---|---|---|
-| All in Python | one language, familiar to others | window and YARS connection written anew |
-| **Java window, Python trainer (chosen)** | reuses the window style, YARS connection, experiment files and MCP connection of NMODE; PyTorch does the gradients | two languages, one connection to look after |
+| All in Python | one language, no connection between two programs, familiar to others | several simulators at once and a smooth window need more care |
+| **Java window, Python trainer (chosen)** | fast simulators and policy in Java, one installed app with a window; PyTorch does the gradients | two languages, one connection to look after; everything in Java is written anew |
 | All in Java | one program | gradients for every method and every loss term by hand |
 
 ## Parts
@@ -45,7 +45,7 @@ A program with a window in which a person picks a reinforcement learning method 
 
 ## The experiment
 
-One Java file for each task, as in NMODE:
+One Java file for each task:
 
 ```java
 class SvenjaWalk extends Experiment {
@@ -123,19 +123,23 @@ Changes during a run are marked in the curves. Warnings in plain words *(proposa
 
 ## MCP
 
-`polar mcp` passes on what Claude asks to the open window, as in NMODE. Tools: `status`, `experiments`, `methods`, `new_run`, `pause`, `continue`, `stop`, `settings`, `change_settings` (also rewards, loss weights and the number of simulators), `metrics`, `policies`, `policy` (structure and weights, or the table), `test_policy`, `experiment_on_policy`, `picture`. Each action is visible in the window.
+`polar mcp` passes on what Claude asks to the open window. Tools: `status`, `experiments`, `methods`, `new_run`, `pause`, `continue`, `stop`, `settings`, `change_settings` (also rewards, loss weights and the number of simulators), `metrics`, `policies`, `policy` (structure and weights, or the table), `test_policy`, `experiment_on_policy`, `picture`. Each action is visible in the window.
 
 ## Saving
 
 One folder for each run: settings with every change and its time, metrics and episodes as CSV, and policies at regular intervals plus the best. A run can be continued after a crash or a restart from its last saved state, including the state of the optimiser.
 
-## What is taken from NMODE
+## Written from scratch
 
-The YARS connection, the experiment files, theme, plots and the MCP connection are copied and adapted, because NMODE is not published as a library. The licence is therefore GPL 2, like NMODE's.
+Nothing is taken from NMODE: no code, no window parts, no look, no file formats. The connection to YARS is written anew from the description of its protocol in YARS. The pole balancer for the tests is written anew too. The window gets a look of its own.
+
+From outside come only the robot model of Svenja and the calculated walk. The measures for her walk are written again, with the same definitions, so that results can be compared with those of the evolution.
+
+The licence is free to choose. *(proposal)* MIT, so that others can use it easily.
 
 ## Order of work, each with its test
 
-1. Connection, policy in Java, PPO. **Test:** it learns the pole balancer that is built into NMODE, without YARS; gradients of each loss term are checked numerically.
+1. Connection, policy in Java, PPO. **Test:** it learns to balance a pole, a small built-in task without YARS; gradients of each loss term are checked numerically.
 2. Svenja as an experiment, two simulators, changing their number during a run. **Test:** it copies the calculated walk.
 3. The window: Set up, Learn and Policy for neural networks.
 4. MCP.
