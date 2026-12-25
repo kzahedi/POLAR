@@ -66,6 +66,6 @@ The runner lives on when the window closes. The window only reads files and send
 ## Window: `polar/window/`
 
 - `app.py`: the window, list of runs, tabs, a timer that refreshes. `forms.py`: forms from `Setting` and `Term`. `plots.py`: curves. `door.py`: the socket for MCP.
-- A panel is a `QWidget` with `title`, `show_run(run: RunData | None)` when another run is chosen, `refresh()` about once a second while it is visible and there is something new. It never waits for anything: whatever takes longer than 20 ms runs elsewhere.
+- A panel is a `QWidget` with `title`, `show_run(run: RunData | None)` when another run is chosen, `refresh()` about once a second while it is visible and there is something new. It never waits for anything: whatever takes longer than 20 ms runs elsewhere. A panel may take `actions`, `commands` or `folder` in its constructor (passed by name); the window calls its `close()` at the end.
 - Task, Method, Learn, Compare in `task_panel.py`, `method_panel.py`, `learn_panel.py`, `compare_panel.py`. Policy, Episodes, Live in `policy_panel.py`, `episodes_panel.py`, `live_panel.py`, and `polar/live.py` for the player process.
 - `python -m polar.fake <folder>` makes a run with invented data in this format, to work on the window without a robot.
