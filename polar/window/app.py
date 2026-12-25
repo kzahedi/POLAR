@@ -28,7 +28,7 @@ from polar.window.widgets import Stepper, app_font, button, column, draw_spark, 
 from polar.window.work import background
 
 TABS = {"Task": "task_panel:TaskPanel", "Method": "method_panel:MethodPanel", "Learn": "learn_panel:LearnPanel", "Episodes": "episodes_panel:EpisodesPanel",
-        "Live": "live_panel:LivePanel", "Policy": "policy_panel:PolicyPanel", "Compare": "compare_panel:ComparePanel"}
+        "Live": "live_panel:LivePanel", "Policy": "policy_panel:PolicyPanel", "Compare": "compare_panel:ComparePanel", "Video": "video_panel:VideoPanel"}
 OWN_MARGINS = ("Task", "Method", "Learn", "Compare")
 COLOURS = {"running": theme.GOOD, "copying": theme.ACCENT, "starting": theme.ACCENT, "paused": theme.WARN, "problem": theme.BAD, "lost": theme.BAD}
 

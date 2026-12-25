@@ -105,7 +105,20 @@ TOOLS = {
     "delete": _tool("delete", "Deletes data of a run for good. POLAR never deletes anything by itself. Only use it if the person asked for exactly this.", {
         "what": TEXT | {"enum": ["recordings", "policies", "set aside"], "description": "recordings: recorded episodes. policies: the numbered ones; last and best stay. set aside: what was learned after the last saved state before a crash."},
         "run": RUN, "keep": WHOLE | {"description": "So many recordings or policies stay: the newest and some of the whole time before. 0 if not given."}, "why": WHY}, ("what", "run", "why"), reads=False, destroys=True),
-    "show": _tool("show", "Shows the person something in the window: a run and one of its tabs. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Task, Method, Learn, Episodes, Policy, Live or Compare"}}, reads=False),
+    "suggest_parts": _tool("suggest_parts", "Picks policies of a run that tell how the robot learned, for make_video: before learning, the first progress, the first time to the end, a middle stage, the best.", {"run": RUN}),
+    "make_video": _tool("make_video", "Begins a video of how a robot learned: it films saved policies in YARS and draws the network, the steps and the learning curve next to them. Comes back at once; ask video_progress how far it is. It takes some minutes, borrows a simulator of a working run, and ends if the window, or without a window this connection, is closed. Only one at a time.", {
+        "run": RUN,
+        "parts": {"type": "array", "items": {"type": "object", "properties": {"policy": TEXT | {"description": 'The number of an update, "best" or "newest"'}, "run": TEXT | {"description": "Another run, if it is not a policy of this one"}, "caption": TEXT | {"description": "Instead of the time of practice"}, "explained": TEXT | {"description": "One short sentence in the picture"}}, "required": ["policy"]}, "description": "In the order of the video. Empty: those of suggest_parts."},
+        "seconds": NUMBER | {"description": "Of walking for each part, 12 if not given, at least 3."},
+        "views": {"type": "array", "items": TEXT | {"enum": ["front", "side", "top", "low"]}, "description": "One view, or three: a large one and two small ones. front, side and top if not given."},
+        "slow": NUMBER | {"description": "Slow motion: 4 is four times slower."},
+        "fps": WHOLE | {"description": "Pictures per second, 25 if not given."},
+        "title": TEXT, "out": TEXT | {"description": "Name of the file in the folder of the videos, or a full path. An old video is never written over."},
+        "preview": SWITCH | {"description": "Only one picture of the first part, in about a quarter of a minute."}}, reads=False),
+    "video_progress": _tool("video_progress", "How far the video is that is being made, with each of its parts, or how the last one ended and where its file is."),
+    "cancel_video": _tool("cancel_video", "Ends the work on a video. Nothing half finished is left.", reads=False),
+    "videos": _tool("videos", "The finished videos, with date, length and size."),
+    "show": _tool("show", "Shows the person something in the window: a run and one of its tabs. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Task, Method, Learn, Episodes, Policy, Live, Compare or Video"}}, reads=False),
     "picture": _tool("picture", "A picture of the window as it is now, or of one tab. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Empty: what the person sees now."}}),
 }
 
