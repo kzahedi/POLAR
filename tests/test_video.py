@@ -1,13 +1,24 @@
 """The video export, without YARS: the pictures come from elsewhere."""
 
+import os
 import shutil
 from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
 
 from polar.run.folder import Problem
 from polar.video import HEIGHT, LEGS, WIDTH, Drawing, Part, make, write
+
+
+@pytest.fixture(scope="session", autouse=True)
+def app():
+    """The drawing would make a smaller one, which is not enough for the tests of the window that come later."""
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
