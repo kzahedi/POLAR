@@ -10,7 +10,7 @@ A program with a window in which a person picks a reinforcement learning method 
 
 - Choose the method, reward, loss, network and inputs in the window, and change what can be changed while it learns.
 - See why learning works or fails, not only whether the return rises.
-- Look into the policy while the robot walks.
+- Look into the policy: its structure and weights, or its table p(a|s) with labels, and what it does while the robot walks.
 - Two simulators at first. Their number can be changed at any time during a run.
 - Everything that the window can do is also possible over MCP, so Claude can set up, watch and adapt runs.
 - Public, and usable for other robots in YARS.
@@ -68,7 +68,9 @@ class SvenjaWalk extends Experiment {
 
 ## Learning
 
-**Methods:** PPO first, then SAC and TD3.
+**Methods:** PPO first, then a table method (Q-learning, with p(a|s) from the values by softmax), then SAC and TD3.
+
+**States and actions for a table:** the experiment names them, for example `state("pole angle", -12, -4, 0, 4, 12)` with the borders of the ranges, and `action("push left", ...)`. A table suits tasks with few inputs, such as the pole balancer. Svenja has 30 inputs; even with 3 ranges each, that would be about 200,000,000,000,000 states. So her policy is a neural network, unless an experiment boils her inputs and actions down to a few, such as "which legs stand" and "which leg lifts next".
 
 **Loss:** a list of terms with weights, which can be changed during a run from the next update on.
 
@@ -110,11 +112,18 @@ Changes during a run are marked in the curves. Warnings in plain words *(proposa
 - experiments: switch off a sensor, a neuron or a leg; hold an input; push the robot; exploration on or off
 - pause, single steps, and saving a recording as CSV
 
+**Policy:** what the policy itself looks like. The tab shows what fits the kind of policy, for the present one, or any saved one:
+
+- *A neural network:* its structure, with inputs and joints by name, layer by layer. The colour of a connection shows its sign, its thickness the weight. Clicking a neuron shows only its connections. The same weights also as a matrix for each layer, with names and values, because a picture with thousands of connections is hard to read; weak connections can be hidden.
+- *A table p(a|s):* the matrix with the states as rows and the actions as columns, both with labels, for example "pole leans left, falls slowly" and "push right". Colour and number show the probability, each row adds up to 1. Rows can be sorted and searched, and show how often the state was visited, so that rows without experience are not taken seriously.
+- While the robot moves: the active neurons, or the present row and the chosen action, light up.
+- During learning: the difference from an earlier policy.
+
 **Compare:** curves and measures of several runs, and two saved policies from the same starts.
 
 ## MCP
 
-`polar mcp` passes on what Claude asks to the open window, as in NMODE. Tools: `status`, `experiments`, `methods`, `new_run`, `pause`, `continue`, `stop`, `settings`, `change_settings` (also rewards, loss weights and the number of simulators), `metrics`, `policies`, `test_policy`, `experiment_on_policy`, `picture`. Each action is visible in the window.
+`polar mcp` passes on what Claude asks to the open window, as in NMODE. Tools: `status`, `experiments`, `methods`, `new_run`, `pause`, `continue`, `stop`, `settings`, `change_settings` (also rewards, loss weights and the number of simulators), `metrics`, `policies`, `policy` (structure and weights, or the table), `test_policy`, `experiment_on_policy`, `picture`. Each action is visible in the window.
 
 ## Saving
 
@@ -128,11 +137,11 @@ The YARS connection, the experiment files, theme, plots and the MCP connection a
 
 1. Connection, policy in Java, PPO. **Test:** it learns the pole balancer that is built into NMODE, without YARS; gradients of each loss term are checked numerically.
 2. Svenja as an experiment, two simulators, changing their number during a run. **Test:** it copies the calculated walk.
-3. The window: Set up and Learn.
+3. The window: Set up, Learn and Policy for neural networks.
 4. MCP.
 5. Training Svenja. **Test:** against the calculated walk with the same measures and starts.
 6. Analyse and Compare.
-7. SAC and TD3. **Test:** the pole balancer again.
+7. The table method with its view, then SAC and TD3. **Test:** the pole balancer again.
 8. README with Svenja as the example, then publishing.
 
 **When Svenja counts as solved:** slipping below 0.2 of the real speed (now 0.39 to 0.42 with the untrained calculated walk, about 0.60 with evolution), steps of at least 2.2 m, tripod 0.5 to 0.85, feet on the ground more than half of the time, unevenness below 0.1, and it looks right to a person.
