@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import time
 import traceback
@@ -18,11 +19,11 @@ from polar.run import changes
 from polar.run.actor import Work
 from polar.run.control import Control, Request, socket_path
 from polar.run.crew import Crew
-from polar.run.folder import Lock, Problem, append, cut, last_line, read_json, replace, thin_out, tidy, write_json
+from polar.run.folder import Aside, Lock, Problem, append, cut, last_line, read_json, replace, tidy, write_json
 
 PIECE = 250  # steps
-POLICY_UPDATES, POLICY_SECONDS, POLICIES = 10, 5.0, 500  # a policy is kept every so many updates, not more often than that, and at most so many
-RECORDING_SECONDS, RECORDINGS = 15.0, 100
+POLICY_UPDATES, POLICY_SECONDS = 10, 5.0  # a policy is kept every so many updates, but not more often than that. So is each that was the best
+RECORDING_SECONDS, ROOM = 15.0, 2e9  # an episode is recorded this often, while the disk has so many bytes left
 SURE_EPISODES, SURE_UPDATES = 20, 50  # for the best policy
 
 
@@ -75,6 +76,7 @@ class Runner:
         self.loans: dict[int, dict] = {}
         self.rate = 0.0
         self._loan = 0
+        self.full = False  # the disk
         self._told = self._saved = self._recorded = self._policy_saved = -1e9
         self._last_written = -1e9
         self._save_seconds = 0.0
@@ -161,6 +163,8 @@ class Runner:
         if self.new_task_file:
             last = last_line(self.folder / "metrics.jsonl")
             old = f"task until step {last.get('steps', 0)}.py"
+            if (self.folder / old).exists():
+                (self.folder / old).rename(Aside(self.folder).place(old))
             copy.rename(self.folder / old)
             changes.record(self.folder, self.config, {"task file": [old, "task.py"]}, "polar", "The file of the task was changed", last.get("steps", 0), last.get("update", 0))
         copy.write_bytes(now)
@@ -213,20 +217,21 @@ class Runner:
             if self.new_task_file or names != self.names:
                 self.best = Best()  # the same reward may mean something else now
                 self.pieces, self.fresh = {}, []  # and there may be other rewards than when these steps were taken
-        # what came after the last saved state is learned again, so it must not be there twice
-        cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update)
-        cut(self.folder / "episodes.jsonl", lambda line: line["episode"] < self.episodes)
-        cut(self.folder / "changes.jsonl", lambda line: True)
+        # what came after the last saved state is learned again, so it must not be there twice. It is put aside, not deleted
+        aside = Aside(self.folder)
+        cut(self.folder / "metrics.jsonl", lambda line: path.exists() and line["update"] <= self.update, aside)
+        cut(self.folder / "episodes.jsonl", lambda line: line["episode"] < self.episodes, aside)
+        cut(self.folder / "changes.jsonl", lambda line: True, aside)
         if path.exists():
             for name, key in (("metrics", "update"), ("episodes", "episode")):
                 last = last_line(self.folder / f"{name}.jsonl").get(key, -1)
                 append(self.folder / f"{name}.jsonl", [line for line in lines[name] if line[key] > last])
         for p in (self.folder / "policies").glob("[0-9]*.npz"):
             if int(p.stem) > self.update:
-                p.unlink()
+                aside.put(p)
         for p in (self.folder / "recordings").iterdir():
             if not p.stem.isdigit() or int(p.stem) >= self.episodes:
-                p.unlink()
+                aside.put(p)
 
     def _new_policy(self) -> None:
         self.policy = self.method.policy()
@@ -241,7 +246,6 @@ class Runner:
         if now or (self.update % POLICY_UPDATES == 0 and t - self._policy_saved >= POLICY_SECONDS):
             replace(number, self.policy.save)
             self._policy_saved = t
-            thin_out([p for p in folder.glob("[0-9]*.npz") if p.stem.isdigit()], POLICIES, POLICIES // 3)
         if t - self._last_written >= 1 or now:
             replace(folder / "last.npz", self.policy.save)
             self._last_written = t
@@ -297,7 +301,10 @@ class Runner:
             else:
                 break
             if time.monotonic() - self._recorded >= RECORDING_SECONDS:
-                work.record, self._recorded = True, time.monotonic()
+                work.record, self._recorded = shutil.disk_usage(self.folder).free > ROOM, time.monotonic()
+                if not work.record and not self.full:
+                    self.say("The disk is nearly full. No more episodes are recorded until there is room; nothing is deleted")
+                self.full = not work.record
             self.crew.give(member, work, self.policy)
 
     def _arrived(self, number: int, fragment: Fragment) -> None:
@@ -314,7 +321,6 @@ class Runner:
             if e.get("recording"):
                 line["recording"] = f"{self.episodes:08d}.npz"
                 (self.folder / "recordings" / e["recording"]).rename(self.folder / "recordings" / line["recording"])
-                thin_out(list((self.folder / "recordings").glob("[0-9]*.npz")), RECORDINGS, RECORDINGS // 3)
             self.episodes += 1
             self.fresh.append(line)
             self.lines["episodes"].append(line)
@@ -339,7 +345,8 @@ class Runner:
         sums = np.array([[e["rewards"][n] for n in self.names] for e in self.fresh]).reshape(-1, len(self.names))
         self.fresh = []
         if not copying and (better := self.best.add(acted.version, acted, sums, self.weights)) is not None:
-            replace(self.folder / "policies" / "best.npz", better.save)
+            for name in (f"{better.version:08d}", "best"):  # the next best one replaces only "best"
+                replace(self.folder / "policies" / f"{name}.npz", better.save)
         self._keep_policies(now=copying)
         if time.monotonic() - self._saved >= 20 * self._save_seconds:
             self.save()

@@ -22,6 +22,10 @@ def main(arguments: list[str] | None = None) -> int:
     status.add_argument("run", nargs="?", default="", help="name of a run")
     for name, text in (("start", "start a run, or go on with it, in the background"), ("pause", "pause a run"), ("continue", "go on after a pause"), ("stop", "save a run and end its simulators")):
         commands.add_parser(name, help=text, description=text.capitalize() + ".").add_argument("run", nargs="?", default="", help="name of a run (the one that is working, or else the newest)")
+    delete = commands.add_parser("delete", help="delete recordings or policies of a run", description="Deletes data of a run for good. POLAR never does that by itself.")
+    delete.add_argument("run", help="name of the run")
+    delete.add_argument("what", choices=("recordings", "policies", "set aside"), help='"set aside" is what was learned after the last saved state before a crash')
+    delete.add_argument("--keep", type=int, default=0, help="so many recordings or policies stay (0)")
     run = commands.add_parser("run", help="work on a run here, until it is stopped with Ctrl+C", description="Works on a run in this terminal. Ctrl+C saves it and ends it.")
     run.add_argument("folder", help="the folder of the run")
     commands.add_parser("mcp", help="let Claude use POLAR (Model Context Protocol)", description="Speaks the Model Context Protocol on standard input and output. Meant to be started by Claude.")

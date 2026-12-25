@@ -26,10 +26,10 @@ import numpy as np
 from polar import rundata
 from polar.run import changes
 from polar.run.control import ask
-from polar.run.folder import NOT_STARTED, WORKING, Lock, Problem, plain, read_json, true_status, write_json
+from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
 SETTINGS = Path.home() / ".polar" / "settings.json"
-NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "log", "lend", "give_back")
+NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "log", "delete", "lend", "give_back")
 
 
 def runs_folder() -> Path:
@@ -367,6 +367,28 @@ class Commands:
             changes.record(folder, new, what, by, why, status["steps"], status["update"])
             write_json(folder / "status.json", status | {"simulators": new["simulators"]})
         return what
+
+    def delete(self, what: str, run: str = "", keep: int = 0, by: str = "person", why: str = "") -> dict:
+        """The only way in which POLAR deletes data of a run: "recordings", "policies" (last and best stay) or "set aside". `keep`: so many files stay, the newest and some of the whole time before."""
+        folder, keep = self.path(run), changes.number("keep", keep, 0, whole=True)
+        if what not in ("recordings", "policies", Aside.NAME):
+            raise Problem(f'"{what}" cannot be deleted; what can be: recordings, policies, {Aside.NAME}')
+        if what == Aside.NAME and keep:
+            raise Problem(f'"keep" only works for recordings and policies. "{Aside.NAME}" is deleted as a whole')
+        files = [p for p in (folder / what).rglob("*") if p.is_file()] if what == Aside.NAME else [p for p in (folder / what).glob("[0-9]*.npz") if p.stem.isdigit()]
+        sizes = {p: p.stat().st_size for p in files}
+        if what == Aside.NAME:
+            shutil.rmtree(folder / what, ignore_errors=True)
+        elif keep:
+            thin_out(files, keep, keep // 3)
+        else:
+            for p in files:
+                p.unlink(missing_ok=True)
+        gone = [p for p in files if not p.exists()]
+        if gone:
+            status = true_status(folder)
+            append(folder / "changes.jsonl", [{"time": time.time(), "steps": status["steps"], "update": status["update"], "by": by, "what": {f"deleted/{what}": [len(files), len(files) - len(gone)]}} | ({"why": why} if why else {})])
+        return {"run": folder.name, "deleted": len(gone), "left": len(files) - len(gone), "megabytes": round(sum(sizes[p] for p in gone) / 1e6, 1)}
 
     def add_loss(self, file: str, run: str = "", weight: float | None = None, by: str = "person", why: str = "") -> dict:
         """A loss term of your own: a Python file with `def loss(batch): ...`. The same file again loads it anew."""

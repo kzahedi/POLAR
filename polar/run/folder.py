@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -74,8 +75,8 @@ def last_line(path: Path) -> dict:
     return json.loads(lines[-1]) if lines else {}
 
 
-def cut(path: Path, keep: Callable[[dict], bool]) -> None:
-    """Cuts the file off at the first line that is broken or not to be kept."""
+def cut(path: Path, keep: Callable[[dict], bool], aside: Aside | None = None) -> None:
+    """Cuts the file off at the first line that is broken or not to be kept. The rest is put aside."""
     if not path.exists():
         return
     good = 0
@@ -88,11 +89,38 @@ def cut(path: Path, keep: Callable[[dict], bool]) -> None:
                 break
             good += len(line)
     if good < path.stat().st_size:
+        if aside:
+            with open(path, "rb") as f, open(aside.place(path.name), "wb") as rest:
+                f.seek(good)
+                shutil.copyfileobj(f, rest)
+                rest.flush()
+                os.fsync(rest.fileno())
         os.truncate(path, good)
 
 
+class Aside:
+    """Where a run puts what it does not go on with, such as steps after the last saved state. POLAR itself never deletes any of it."""
+
+    NAME = "set aside"
+
+    def __init__(self, folder: Path):
+        self.folder = folder / self.NAME
+        self.now: Path | None = None  # only made if there is something to put aside
+
+    def place(self, *parts: str) -> Path:
+        if self.now is None:
+            name = time.strftime("%Y-%m-%d %H.%M.%S")
+            self.now = next(p for i in range(1, 10_000) if not (p := self.folder / (name if i == 1 else f"{name} {i}")).exists())
+        path = self.now.joinpath(*parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def put(self, path: Path) -> None:
+        path.rename(self.place(path.parent.name, path.name))
+
+
 def thin_out(files: list[Path], most: int, newest: int) -> list[Path]:
-    """Deletes files until at most `most` are left. The newest stay; of the older ones those go that leave the smallest gaps, so the whole history stays covered."""
+    """Only if a person or Claude asks for it, see Commands.delete. Deletes files until at most `most` are left. The newest stay; of the older ones those go that leave the smallest gaps, so the whole history stays covered."""
     files = sorted(files, key=lambda p: int(p.stem))
     while len(files) > most:
         old = range(1, max(2, len(files) - newest))

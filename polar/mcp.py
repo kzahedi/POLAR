@@ -22,7 +22,7 @@ from polar.run.folder import Problem
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 WINDOW = Path.home() / ".polar" / "window.sock"
 ONLY_WINDOW = ("show", "picture")
-WITH_NAME = ("change", "add_loss")  # these write down who did it
+WITH_NAME = ("change", "add_loss", "delete")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
 HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
@@ -38,9 +38,9 @@ def _object(text: str) -> dict:
     return {"type": "object", "description": text}
 
 
-def _tool(command: str, text: str, properties: dict | None = None, required: tuple = (), reads: bool = True) -> dict:
+def _tool(command: str, text: str, properties: dict | None = None, required: tuple = (), reads: bool = True, destroys: bool = False) -> dict:
     schema = {"type": "object", "properties": properties or {}, "additionalProperties": False}
-    return {"command": command, "description": text, "inputSchema": schema | ({"required": list(required)} if required else {}), "annotations": {"readOnlyHint": reads, "destructiveHint": False, "openWorldHint": False}}
+    return {"command": command, "description": text, "inputSchema": schema | ({"required": list(required)} if required else {}), "annotations": {"readOnlyHint": reads, "destructiveHint": destroys, "openWorldHint": False}}
 
 
 TOOLS = {
@@ -95,6 +95,9 @@ TOOLS = {
     "test_policy": _tool("test_policy", 'Lets a saved policy control the robot for some episodes without exploration and gives its returns and measures. Takes one simulator of a working run for that time. The same seed gives the same starts, so policies can be compared. "teacher" tests the starting gait.', {
         "run": RUN, "policy": TEXT | {"description": '"best" if not given, "last", the number of an update, or "teacher"'}, "episodes": WHOLE | {"description": "5 if not given, at most 100."}, "seed": WHOLE}),
     "log": _tool("log", "What was changed when, by whom and why, and the messages of the run.", {"run": RUN, "last": WHOLE}),
+    "delete": _tool("delete", "Deletes data of a run for good. POLAR never deletes anything by itself. Only use it if the person asked for exactly this.", {
+        "what": TEXT | {"enum": ["recordings", "policies", "set aside"], "description": "recordings: recorded episodes. policies: the numbered ones; last and best stay. set aside: what was learned after the last saved state before a crash."},
+        "run": RUN, "keep": WHOLE | {"description": "So many recordings or policies stay: the newest and some of the whole time before. 0 if not given."}, "why": WHY}, ("what", "run", "why"), reads=False, destroys=True),
     "show": _tool("show", "Shows the person something in the window: a run and one of its tabs. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Task, Method, Learn, Episodes, Policy, Live or Compare"}}, reads=False),
     "picture": _tool("picture", "A picture of the window as it is now, or of one tab. Needs the open window.", {"run": RUN, "tab": TEXT | {"description": "Empty: what the person sees now."}}),
 }

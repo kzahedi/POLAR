@@ -86,6 +86,56 @@ def test_after_a_hard_kill_nothing_is_left_and_it_goes_on(c):
     check_files(c, "kill")
 
 
+def test_nothing_is_lost_without_being_asked(c):
+    """What came after the last saved state is put aside, and all recordings, policies and earlier best policies stay."""
+    c.new_run("pole", name="keep", settings={"steps_per_update": 2000}, simulators=1, until=100_000_000, start=True)
+    wait_for(lambda: status(c, "keep")["update"] >= 12)
+    c.stop("keep")
+    run = c.folder / "keep"
+    s, metrics, whole = read_json(run / "status.json"), (run / "metrics.jsonl").read_text(), (run / "policies" / "last.npz").read_bytes()
+    best = s["best"]["update"]
+    assert (run / "policies" / f"{best:08d}.npz").exists()
+    later = json.dumps({"update": s["update"] + 1, "steps": 0, "values": {}}) + "\n"
+    with open(run / "metrics.jsonl", "a") as f:  # as if it had been killed before it could save its state
+        f.write(later)
+    (run / "policies" / f"{s['update'] + 1:08d}.npz").write_bytes(whole)
+    (run / "recordings" / f"{s['episodes'] + 5:08d}.npz").write_bytes(b"later")
+    (run / "recordings" / ".0-1.part").write_bytes(b"part")
+    c.start("keep")
+    wait_for(lambda: status(c, "keep")["update"] >= s["update"] + 3)
+    c.stop("keep")
+    check_files(c, "keep")
+    (aside,) = (run / "set aside").iterdir()
+    assert (aside / "metrics.jsonl").read_text() == later and (run / "metrics.jsonl").read_text().startswith(metrics)
+    assert (aside / "policies" / f"{s['update'] + 1:08d}.npz").read_bytes() == whole
+    assert sorted(p.name for p in (aside / "recordings").iterdir()) == [".0-1.part", f"{s['episodes'] + 5:08d}.npz"]
+
+
+def test_only_delete_deletes(c):
+    c.new_run("pole", name="tidy")
+    run = c.folder / "tidy"
+    for folder, names in (("recordings", range(120)), ("policies", range(0, 6000, 10)), ("set aside/2026-01-01 10.00.00/policies", range(3))):
+        (run / folder).mkdir(parents=True, exist_ok=True)
+        for n in names:
+            (run / folder / f"{n:08d}.npz").write_bytes(b"1234")
+    for name in ("last", "best"):
+        (run / "policies" / f"{name}.npz").write_bytes(b"1234")
+    with pytest.raises(Problem, match="cannot be deleted"):
+        c.delete("config.json", "tidy")
+    with pytest.raises(Problem, match="as a whole"):
+        c.delete("set aside", "tidy", keep=1)
+    with pytest.raises(Problem):
+        c.delete("recordings", "tidy", keep=-1)
+    assert c.do("delete", {"what": "recordings", "run": "tidy", "keep": 30, "by": "claude", "why": "room"})["left"] == 30
+    left = sorted(int(p.stem) for p in (run / "recordings").iterdir())
+    assert left[0] == 0 and left[-10:] == list(range(110, 120))
+    assert c.delete("policies", "tidy")["deleted"] == 600
+    assert sorted(p.name for p in (run / "policies").iterdir()) == ["best.npz", "last.npz"]
+    assert c.delete("set aside", "tidy")["deleted"] == 3 and not (run / "set aside").exists()
+    said = lines(c, "tidy", "changes")
+    assert said[0]["what"] == {"deleted/recordings": [120, 30]} and said[0]["by"] == "claude" and said[0]["why"] == "room" and len(said) == 3
+
+
 def test_a_crashed_simulator_is_replaced_and_its_piece_done_again(c):
     c.new_run("pole", name="crash", settings={"steps_per_update": 2000}, until=100_000_000, start=True)
     pid = status(c, "crash")["pid"]
