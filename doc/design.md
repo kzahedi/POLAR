@@ -1,0 +1,142 @@
+# POLAR: policy learning and analysis for robots
+
+Design, 25 December 2026. "POLAR" is a working name. Items marked *(proposal)* were not asked for in these words.
+
+## Intent
+
+A program with a window in which a person picks a reinforcement learning method for a complex robot, sets up reward and loss, follows the learning with all its metrics, and analyses the policy while it controls the robot. First test: Svenja, a simulated ant with 24 joint commands in YARS. Evolution made it walk, but its feet slide.
+
+**Goals**
+
+- Choose the method, reward, loss, network and inputs in the window, and change what can be changed while it learns.
+- See why learning works or fails, not only whether the return rises.
+- Look into the policy while the robot walks.
+- Two simulators at first. Their number can be changed at any time during a run.
+- Everything that the window can do is also possible over MCP, so Claude can set up, watch and adapt runs.
+- Public, and usable for other robots in YARS.
+
+**Not in the first version:** other simulators, learning from camera pictures, training on several computers, real robots.
+
+**It would have failed if** the curves look good while nobody can see that the ant exploits the reward, or if a new robot or method needs changes in the program itself.
+
+## Approaches
+
+| | For | Against |
+|---|---|---|
+| All in Python | one language, familiar to others | window and YARS connection written anew |
+| **Java window, Python trainer (chosen)** | reuses the window style, YARS connection, experiment files and MCP connection of NMODE; PyTorch does the gradients | two languages, one connection to look after |
+| All in Java | one program | gradients for every method and every loss term by hand |
+
+## Parts
+
+```
+ Claude ── MCP ──┐
+                 ▼
+ Window (Java) ──── local connection ──── Trainer (Python, PyTorch)
+   │  policy runs here                      loss, gradients, metrics
+   ├── YARS 1                                    
+   └── YARS 2 …                             
+```
+
+- **Java** runs the simulators, the experiment (inputs, reward, end of an episode) and the policy itself. So nothing has to cross between the two programs in every step of the robot, and analysing works without the trainer.
+- **Python** gets finished pieces of experience, calculates loss and gradients, and returns new weights and metrics.
+- **The connection:** a socket in the file system that only this user can open. Each message is one line of JSON, then the numbers as 32-bit floats. The trainer first describes its methods: settings, loss terms and metrics with names, units, limits and explanations. The window builds its forms and curves from that, so a new method needs no Java.
+- **Check:** the same weights and inputs must give the same commands in Java and PyTorch, to 0.00001. This is tested, and also checked at the start of every run.
+
+## The experiment
+
+One Java file for each task, as in NMODE:
+
+```java
+class SvenjaWalk extends Experiment {
+  SvenjaWalk() {
+    robot("ant-3.json"); seconds(20);
+    inputs("(sensor|contact binary) *");
+    clock(5.5);                                  // sine and cosine of the step rhythm, in s
+    reward("forward", 1.0, () -> min(speed(), 0.5));
+    reward("sliding feet", -0.5, this::sliding);
+    reward("rocking body", -0.2, this::rocking);
+    end("fell", () -> height.now() < 0.6);
+    reference("walk.json");                      // the calculated walk
+    measure("Step length", 0, 3, this::stride);  // shown, but not rewarded
+  }
+}
+```
+
+- Every reward term is saved unweighted. Its weight can be changed during a run.
+- Measures are not rewarded. They show whether the ant exploits the reward. For Svenja these are the measures used in the evolution, with slipping always compared with the real speed.
+
+## Learning
+
+**Methods:** PPO first, then SAC and TD3.
+
+**Loss:** a list of terms with weights, which can be changed during a run from the next update on.
+
+- PPO brings: policy (clipped), value, entropy.
+- For every method *(proposal)*: distance to the reference walk; jerky commands; left and right not alike; size of the weights, which later helps to get small networks.
+- Own terms: a Python file with one function that gets the data and the outputs of the networks and returns a number. It appears in the list with a weight and its own curve. Changed code is loaded while the run is paused.
+
+**Networks** *(proposal)*: policy with two hidden layers of 64 tanh neurons, a separate one for the critic. The critic may also see what the policy does not, such as body speed. Both sizes can be set.
+
+**Start** *(proposal)*: the policy first learns to copy the calculated walk, then the reward takes over. Can be switched off.
+
+**Simulators**
+
+- The number can be set from 1 up to the processor cores less two. It starts at 2.
+- More: new ones start at once and join with their first episode. Fewer: a simulator finishes its episode and closes. No data is lost.
+- PPO always learns from the same number of steps per update, whatever the number of simulators. More of them only make it faster.
+- Watching the robot uses one of them. The total never goes above the number that was set.
+- Measured: one YARS gives about 600 steps per second for Svenja. Two would need about 14 minutes for a million steps if they do not slow each other down; the time for learning comes on top.
+
+## The window
+
+**Set up:** robot and experiment, method, reward terms, loss terms, network, simulators. Unusual values are explained next to the field.
+
+**Learn:** start, pause, continue, stop. Curves for
+
+- return and length of the episodes, each reward term, each measure
+- each loss term, and the size of its gradient
+- how far the policy moved (KL), share of clipped actions, entropy and spread of each joint
+- how well the critic predicts (explained variance)
+- steps per second, and number of simulators
+
+Changes during a run are marked in the curves. Warnings in plain words *(proposal)*, for example "The policy changes too much per update", with what usually helps.
+
+**Analyse,** with the robot walking in YARS next to it, live or from any saved policy:
+
+- activity of all neurons, joint commands with their spread, sensors, step pattern
+- reward of each term now, and what the critic expected against what came
+- which sensors influence which joint at this moment (gradients)
+- experiments: switch off a sensor, a neuron or a leg; hold an input; push the robot; exploration on or off
+- pause, single steps, and saving a recording as CSV
+
+**Compare:** curves and measures of several runs, and two saved policies from the same starts.
+
+## MCP
+
+`polar mcp` passes on what Claude asks to the open window, as in NMODE. Tools: `status`, `experiments`, `methods`, `new_run`, `pause`, `continue`, `stop`, `settings`, `change_settings` (also rewards, loss weights and the number of simulators), `metrics`, `policies`, `test_policy`, `experiment_on_policy`, `picture`. Each action is visible in the window.
+
+## Saving
+
+One folder for each run: settings with every change and its time, metrics and episodes as CSV, and policies at regular intervals plus the best. A run can be continued after a crash or a restart from its last saved state, including the state of the optimiser.
+
+## What is taken from NMODE
+
+The YARS connection, the experiment files, theme, plots and the MCP connection are copied and adapted, because NMODE is not published as a library. The licence is therefore GPL 2, like NMODE's.
+
+## Order of work, each with its test
+
+1. Connection, policy in Java, PPO. **Test:** it learns the pole balancer that is built into NMODE, without YARS; gradients of each loss term are checked numerically.
+2. Svenja as an experiment, two simulators, changing their number during a run. **Test:** it copies the calculated walk.
+3. The window: Set up and Learn.
+4. MCP.
+5. Training Svenja. **Test:** against the calculated walk with the same measures and starts.
+6. Analyse and Compare.
+7. SAC and TD3. **Test:** the pole balancer again.
+8. README with Svenja as the example, then publishing.
+
+**When Svenja counts as solved:** slipping below 0.2 of the real speed (now 0.39 to 0.42 with the untrained calculated walk, about 0.60 with evolution), steps of at least 2.2 m, tripod 0.5 to 0.85, feet on the ground more than half of the time, unevenness below 0.1, and it looks right to a person.
+
+## Left to the builder
+
+Names of modules, layout details, formats of the files, and default values that are not named here.
