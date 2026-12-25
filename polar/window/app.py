@@ -14,16 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, QModelIndex, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import QApplication, QInputDialog, QListView, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
+from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, QModelIndex, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
+from PySide6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
 
+from polar import manage
 from polar.rundata import Lines, RunData, runs
 from polar.window import theme, words
 from polar.window.actions import Actions
 from polar.window.columns import columns
 from polar.window.door import HOME, Answer, Door
 from polar.window.new_run import NewRun, most_simulators
+from polar.window.run_menu import KEYS, RunList, RunMenu
 from polar.window.widgets import Stepper, app_font, button, column, draw_spark, dress, row, rule, text
 from polar.window.work import background
 
@@ -46,6 +48,7 @@ class Short:
     returns: list[float] = field(default_factory=list)
     lines: Lines | None = None
     state: str = "prepared"
+    marks: dict = field(default_factory=dict)
 
     def read(self) -> None:
         for name in ("config", "status"):
@@ -59,12 +62,13 @@ class Short:
             self.returns = []
         self.returns += [v for m in new if (v := m.get("values", {}).get("return")) is not None]
         self.state = words.state(self.status, self.folder)
+        self.marks = manage.marks(self.folder)
 
     def shown(self) -> tuple:
         y = np.array(self.returns[-20_000:], float)
         if len(y) > 60:
             y = np.array([part.mean() for part in np.array_split(y, 60)])
-        return self.folder, self.state, self.status.get("steps", 0), tuple(y)
+        return self.folder, self.state, self.status.get("steps", 0), tuple(y), self.marks.get("star", False), self.marks.get("note", "")
 
 
 class RunModel(QAbstractListModel):
@@ -79,7 +83,8 @@ class RunModel(QAbstractListModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return self.rows[index.row()][0].name
         if role == Qt.ItemDataRole.ToolTipRole:
-            return str(self.rows[index.row()][0].name)
+            folder, *_, note = self.rows[index.row()]
+            return f"{folder.name}\n{note}" if note else folder.name
         return self.rows[index.row()] if role == Qt.ItemDataRole.UserRole else None
 
     def put(self, rows: list[tuple]) -> None:
@@ -88,8 +93,11 @@ class RunModel(QAbstractListModel):
             self.rows = rows
             self.endResetModel()
         elif rows != self.rows:
+            other_height = [bool(r[5]) for r in rows] != [bool(r[5]) for r in self.rows]
             self.rows = rows
             self.dataChanged.emit(self.index(0), self.index(len(rows) - 1))
+            if other_height:
+                self.layoutChanged.emit()
 
     def find(self, folder: Path | None) -> QModelIndex:
         return next((self.index(i) for i, r in enumerate(self.rows) if r[0] == folder), QModelIndex())
@@ -97,10 +105,10 @@ class RunModel(QAbstractListModel):
 
 class RunDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
-        return QSize(100, 50)
+        return QSize(100, 66 if index.data(Qt.ItemDataRole.UserRole)[5] else 50)  # a note has a line of its own
 
     def paint(self, p: QPainter, option, index) -> None:
-        folder, state, steps, returns = index.data(Qt.ItemDataRole.UserRole)
+        folder, state, steps, returns, star, note = index.data(Qt.ItemDataRole.UserRole)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(option.rect)
@@ -114,8 +122,13 @@ class RunDelegate(QStyledItemDelegate):
         room = int(curve.left() - box.left() - 18 - 10)
         strong, small = app_font(theme.NORMAL, True), app_font(theme.SMALL)
         p.setFont(strong)
+        begin = 18
+        if star:
+            p.setPen(QColor(theme.WARN))
+            p.drawText(QRectF(box.left() + 18, box.top() + 7, 18, 18), Qt.AlignmentFlag.AlignVCenter, "★")
+            begin = 34
         p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(box.left() + 18, box.top() + 7, room, 18), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(strong).elidedText(folder.name, Qt.TextElideMode.ElideMiddle, room))
+        p.drawText(QRectF(box.left() + begin, box.top() + 7, room + 18 - begin, 18), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(strong).elidedText(folder.name, Qt.TextElideMode.ElideMiddle, room + 18 - begin))
         colour = COLOURS.get(state)
         if colour:
             p.setPen(Qt.PenStyle.NoPen)
@@ -126,7 +139,46 @@ class RunDelegate(QStyledItemDelegate):
         p.setFont(small)
         p.setPen(QColor(theme.MUTED))
         p.drawText(QRectF(box.left() + left, box.top() + 27, room + 18 - left, 16), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(small).elidedText(said, Qt.TextElideMode.ElideRight, room + 18 - left))
+        if note:
+            wide = int(box.width() - 34)
+            p.drawText(QRectF(box.left() + 18, box.top() + 44, wide, 16), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(small).elidedText(" ".join(note.split()), Qt.TextElideMode.ElideRight, wide))
         p.restore()
+
+
+class Archive(QWidget):
+    """Runs that were put away: one line below the list, which unfolds. They can only be brought back or deleted, not looked at."""
+
+    unfolded = Signal()
+
+    def __init__(self, menu: RunMenu):
+        super().__init__()
+        self.is_open, self.model, self.list = False, RunModel(), RunList()
+        self.list.setModel(self.model)
+        self.list.setItemDelegate(RunDelegate(self.list))
+        ask = lambda at, where: menu.open(self.model.rows[at.row()][0], where, archived=True)
+        self.list.wanted.connect(ask)
+        self.list.clicked.connect(lambda at: ask(at, QCursor.pos()))  # there is nothing else that a click could do
+        self.fold = button("", "quiet", self._fold, "Runs that are out of the list. They keep everything and can come back")
+        self.fold.setStyleSheet("text-align: left; padding: 0 18px; border-radius: 0; min-height: 30px;")
+        self.list.hide()
+        self.setLayout(column(rule(), self.fold, self.list, gap=0))
+        self.hide()
+
+    def _fold(self) -> None:
+        self.is_open = not self.is_open
+        self._show()
+        self.unfolded.emit()
+
+    def put(self, rows: list[tuple]) -> None:
+        self.model.put(rows)
+        self._show()
+
+    def _show(self) -> None:
+        rows = self.model.rows
+        self.fold.setText(f"{'▾' if self.is_open else '▸'}  Archive ({len(rows)})")
+        self.list.setVisible(self.is_open)
+        self.list.setFixedHeight(min(sum(66 if r[5] else 50 for r in rows), 200))
+        self.setVisible(bool(rows))
 
 
 # The chosen run
@@ -327,17 +379,24 @@ class Window(QMainWindow):
         self.resize(1440, 900)
 
         self.model = RunModel()
-        self.list = QListView()
+        self.list = RunList()
         self.list.setModel(self.model)
         self.list.setItemDelegate(RunDelegate(self.list))
-        self.list.setMouseTracking(True)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.menu = RunMenu(self, self.actions, folder, self.read_soon)
+        self.list.wanted.connect(lambda at, where: self.menu.open(self.model.rows[at.row()][0], where))
+        self.archive = Archive(self.menu)
+        self.archive.unfolded.connect(self.read_soon)
+        self.reader = QTimer(self, singleShot=True)
+        self.reader.timeout.connect(self._read_folder)
+        self.at_once = False
         self.list.selectionModel().currentChanged.connect(lambda now, _: now.isValid() and self.choose(self.model.rows[now.row()][0]))
         self.none = text("No runs yet", "muted")
         self.none.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.none.setContentsMargins(16, 60, 16, 0)
         self.controls = Controls(self.actions)
-        head = row(text("Runs", "heading"), None, button("New run", "", self.new_run))
+        self.more = button("⋯", "quiet", self.list.ask, f"What can be done with the chosen run ({KEYS[0].toString(QKeySequence.SequenceFormat.NativeText)}, or the right button)")
+        self.more.setAccessibleName("Menu of the chosen run")
+        head = row(text("Runs", "heading"), None, self.more, button("New run", "", self.new_run))
         head.setContentsMargins(18, 14, 16, 10)
         side = QWidget()
         side.setObjectName("side")
@@ -346,6 +405,7 @@ class Window(QMainWindow):
         side.setFixedWidth(280)
         side.setLayout(column(head, self.none, self.list, rule(), self.controls, gap=0, margins=(0, 0, 1, 0)))
         side.layout().setStretch(2, 1)
+        side.layout().insertWidget(3, self.archive)  # below the list
         self.side_layout = side.layout()
 
         self.tabs = QTabBar()
@@ -406,36 +466,71 @@ class Window(QMainWindow):
 
     def _read_folder(self) -> None:
         """Looks at all runs beside the window, and again a second after it is done."""
-        shorts = self.shorts
+        shorts, open_archive = self.shorts, self.archive.is_open
 
-        def read() -> list[tuple]:
-            found = runs(self.folder)
-            for gone in set(shorts) - set(found):
+        def read() -> tuple[list[tuple], list[tuple]]:
+            found, away = runs(self.folder), manage.archived(self.folder)
+            for gone in set(shorts) - set(found) - set(away):
                 del shorts[gone]
-            for p in found:
+            for p in found + (away if open_archive else []):
                 shorts.setdefault(p, Short(p)).read()
-            return [shorts[p].shown() for p in found]
+            found.sort(key=lambda p: not shorts[p].marks.get("star"))  # those with a star first, each part by age
+            return [shorts[p].shown() for p in found], [shorts.setdefault(p, Short(p)).shown() for p in away]
 
-        def then(rows: list[tuple]) -> None:
+        def then(both: tuple[list[tuple], list[tuple]]) -> None:
+            rows, away = both
+            before = [r[0] for r in self.model.rows]
             self.model.put(rows)
+            self.archive.put(away)
+            self.more.setVisible(bool(rows))
             self.none.setVisible(not rows)
             self.list.setVisible(bool(rows))
             self.side_layout.setStretch(1, 0 if rows else 1)
             self.tabs.setEnabled(bool(rows))
             if bool(rows) == (self.pages.currentWidget() is self.welcome):
                 self.pages.setCurrentWidget(self.welcome) if not rows else self._tab(self.tabs.currentIndex())
+            now = [r[0] for r in rows]
+            if self.wanted_run and self.wanted_run not in now and not (self.wanted_run / "config.json").exists():
+                self._chosen_is_gone(before, now)
+            elif before and set(before) != set(now):
+                self.places[self.tabs.tabText(self.tabs.currentIndex())].refresh()  # Compare lists the runs too
             if self.wanted_run is None and rows:
                 working = next((r[0] for r in rows if r[1] in words.ACTIVE), rows[0][0])
                 self.choose(working)
             elif rows and not self.list.currentIndex().isValid():
                 self._mark_chosen()
-            QTimer.singleShot(1000, self, self._read_folder)
+            self.reader.start(0 if self.at_once else 1000)
+            self.at_once = False
 
         def failed(message: str) -> None:
             self.say(f"The folder of the runs cannot be read: {message}", True)
-            QTimer.singleShot(5000, self, self._read_folder)
+            self.reader.start(5000)
 
         background(self, read, then, failed)
+
+    def read_soon(self) -> None:
+        """Something has changed on the disk, so the list should not wait for its next second."""
+        if self.reader.isActive():
+            self.reader.start(0)
+        else:
+            self.at_once = True  # it is reading now, perhaps still the old state
+
+    def _chosen_is_gone(self, before: list[Path], now: list[Path]) -> None:
+        """The chosen run was renamed, archived or deleted, here or elsewhere. Shows it under its new name, or else its neighbour."""
+        old, created = self.wanted_run, self.run.config.get("created") if self.run and self.run.folder == self.wanted_run else None
+        renamed = [p for p in now if p not in before and created and self.shorts[p].config.get("created") == created]
+        if renamed or now:
+            at = before.index(old) if old in before else 0
+            self.choose(renamed[0] if renamed else now[min(at, len(now) - 1)])
+            return
+        self.wanted_run = self.run = None
+        self.setWindowTitle("POLAR")
+        self.now.setText("")
+        self.controls.show_run(None)
+        for place in self.places.values():
+            place.run = None
+            if place.panel is not None:
+                place.show_run(None)
 
     def _mark_chosen(self) -> None:
         at = self.model.find(self.wanted_run)
@@ -498,7 +593,7 @@ class Window(QMainWindow):
             place.refresh()
 
     def new_run(self) -> None:
-        dialog = NewRun(self.actions, [p.name for p in self.shorts], self)
+        dialog = NewRun(self.actions, [p.name for p in self.shorts], self)  # those in the archive too, so that they can come back
         dialog.made.connect(lambda name: self.choose(self.folder / name))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.open()
@@ -527,6 +622,8 @@ class Window(QMainWindow):
                 if name == "new_run" and isinstance(found, dict) and found.get("run"):
                     self.choose(self.folder / found["run"])
                 self._tell_about(name, given, found)
+                if name in ("mark", "rename", "archive", "bring_back", "delete_run"):
+                    self.read_soon()
 
             self.actions.do(self, name, then, lambda message: answer({"problem": message}), **given)
 
@@ -534,7 +631,7 @@ class Window(QMainWindow):
         """The person sees what Claude does."""
         run = Path(given.get("run") or (found.get("run", "") if isinstance(found, dict) else "")).name
         of = f" {run}" if run else " the run"
-        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss."}.get(name, "")
+        said = {"new_run": f"Claude made{of}.", "start": f"Claude started{of}.", "pause": f"Claude paused{of}.", "continue": f"Claude let{of} go on.", "stop": f"Claude stopped{of}.", "add_loss": "Claude added a term to the loss.", "rename": f"Claude renamed{of} to {given.get('to')}.", "archive": f"Claude put{of} into the archive, below the list.", "bring_back": f"Claude brought{of} back from the archive.", "delete_run": f"Claude put{of} into the Trash."}.get(name, "")
         if name == "change" and isinstance(found, dict) and found.get("what"):
             said = f"Claude changed{of}: {words.change_text(found['what'])}." + (f" {given['why']}" if given.get("why") else "")
         if said:

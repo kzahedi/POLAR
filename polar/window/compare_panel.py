@@ -207,6 +207,7 @@ class ComparePanel(QWidget):
 
     def _list(self) -> None:
         found = runs(self.folder) if self.folder else [self.run.folder] if self.run else []
+        self.colours = {p: c for p, c in self.colours.items() if p in found or self.run and p == self.run.folder}  # a run may have been renamed or put away
         shape = [(p, self.colours.get(p)) for p in found]
         if shape != getattr(self, "_listed", None):
             self._listed = shape

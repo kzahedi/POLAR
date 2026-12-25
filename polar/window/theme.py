@@ -93,6 +93,8 @@ QSplitter::handle {{ background: {LINE}; }}
 QMenu {{ background: {RAISED}; border: 1px solid {LINE}; padding: 4px; }}
 QMenu::item {{ padding: 5px 14px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {SELECTED}; }}
+QMenu::item:disabled {{ color: {FAINT}; background: transparent; }}
+QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 8px; }}
 """
 
 
