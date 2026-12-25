@@ -345,7 +345,8 @@ class Drawing:
             self._text(p, left, 914, "start", 17, theme.MUTED)
             self._text(p, right, 914, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
         for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
-            if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping"):  # a short clip has too few whole steps
+            steps = part.measures.get("Step length", 1.0) > 0.1  # who falls over on the spot has not slid along a way
+            if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping" and steps):  # a short clip has too few whole steps
                 v = part.measures[name]
                 self._text(p, x, 1000, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
                 self._text(p, x, 1032, text, 18, theme.MUTED)

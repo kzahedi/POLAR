@@ -179,3 +179,18 @@ def test_a_run_stays_where_it_is_until_its_video_is_finished(tmp_path):
         with pytest.raises(Problem):
             manage.archive(runs, runs / "a")
     manage.archive(runs, runs / "a")
+
+
+@pytest.mark.parametrize("measures, shown", [
+    ({"Slipping": 0.3, "Step length": 0.0}, False),  # fell over on the spot
+    ({"Slipping": 0.3, "Step length": 0.7}, True),
+    ({"Slipping": 0.3}, True),  # a task without steps
+])
+def test_sliding_is_a_number_only_for_who_walked(part, monkeypatch, measures, shown):
+    drawing, written = Drawing("Walk"), []
+    part.measures = measures
+    old = Drawing._text
+    monkeypatch.setattr(Drawing, "_text", lambda self, p, x, y, text, *a, **k: (written.append(text), old(self, p, x, y, text, *a, **k))[1])
+    drawing.begin(part)
+    drawing.frame(3)
+    assert ("30 cm per metre" in written) is shown
