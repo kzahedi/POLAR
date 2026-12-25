@@ -241,6 +241,17 @@ def test_early_stop_and_borders():
     assert found["epochs used"] < 2 and found["spread: smallest"] >= 0.19 - 1e-6
 
 
+def test_more_exploration_does_not_slow_down_learning():
+    """The jump of the spread once counted as a huge step of the policy, and the learning rate fell to its lowest value."""
+    m = method("PPO")(robot(), {"learning_rate": 1e-4, "spread_start": 0.02, "spread_lowest": 0.015, "epochs": 2}, seed=1)
+    m.update(invented(m, 8))
+    before = m.rate
+    m.change({"spread_lowest": 0.04})
+    found = m.update(invented(m, 8, seed=1))
+    assert found["KL"] < 0.1 and found["epochs used"] > 1 and m.rate >= before / 1.6
+    assert m.policy().spread.min() >= 0.04 - 1e-6  # the next steps are collected with it
+
+
 def learns(name: str, control: dict, simulators: int, steps: int) -> bool:
     """Whether the pole stands for 10 s from ten new starts, at two looks one after the other, before so many steps are used up."""
     pole = load_task("pole")

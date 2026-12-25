@@ -240,6 +240,7 @@ class PPO(Method):
         pulls: dict[str, float] = {}
         sizes, value_sizes = [], []
         moving, used = True, 0.0
+        lowest = 0.0 if self.log_spread is None else math.log(s["spread_lowest"])
         for group, rate in zip(self.optimiser.param_groups, (self.rate, s["critic_learning_rate"])):
             group["lr"] = rate
         pieces = max(1, n // s["minibatch"])
@@ -277,7 +278,7 @@ class PPO(Method):
                 self.optimiser.step()
                 if self.log_spread is not None:
                     with torch.no_grad():
-                        self.log_spread.clamp_(math.log(s["spread_lowest"]), 0.7)
+                        self.log_spread.copy_(self.log_spread.clamp(max=0.7).maximum(old_log.clamp(max=lowest)))
 
         with torch.no_grad():
             out = self.actor(data["seen"])
@@ -296,6 +297,9 @@ class PPO(Method):
                 self.rate = max(self.rate / (1.5 if used > s["epochs"] / 2 else 3), self.RATES[0])
             elif kl < s["kl_limit"] / 4:
                 self.rate = min(self.rate * 1.5, self.RATES[1])
+        if self.log_spread is not None:  # a person has raised the lowest value: only now, as it is not a step of learning and would slow it down
+            with torch.no_grad():
+                self.log_spread.clamp_(min=lowest)
         if not first and s["normalise"]:
             self.seen.add(self._both_sides(data["observations"]), self.actor[0], self.critic[0])
         self._tie()
