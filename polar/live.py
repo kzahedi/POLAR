@@ -216,21 +216,36 @@ class Player:
 
 
 class Loan:
-    """One simulator of the run, if the run works. The run also takes it back by itself when this process is gone."""
+    """One simulator of the run, or if it rests, of another run that works. So there are never more of them than the
+    person has set. The run also takes it back by itself when this process is gone."""
 
     def __init__(self, folder: Path):
         self.folder, self.number, self.socket = folder, 0, ""
 
     def take(self) -> bool:
         from polar.run.control import ask
-        from polar.run.folder import WORKING, true_status
+        from polar.run.folder import WORKING, Problem, read_json, true_status
 
-        status = true_status(self.folder)
-        if status.get("state") not in WORKING or not status.get("socket"):
+        def works(folder: Path) -> dict | None:
+            status = true_status(folder)
+            return status if status.get("state") in WORKING and status.get("socket") else None
+
+        if own := works(self.folder):
+            self.socket = own["socket"]
+            self.number = ask(self.socket, "lend", {"pid": os.getpid()})["loan"]
+            return True
+        yars = lambda folder: (folder / "task.json").exists() and read_json(folder / "task.json").get("uses_yars", True)
+        if not yars(self.folder):
             return False
-        self.socket = status["socket"]
-        self.number = ask(self.socket, "lend", {"pid": os.getpid()})["loan"]
-        return True
+        others = [w for p in self.folder.resolve().parent.iterdir() if p != self.folder.resolve() and (p / "config.json").exists() and yars(p) and (w := works(p))]
+        for status in sorted(others, key=lambda w: -w.get("working", 0)):  # the one that misses it least
+            try:
+                self.number = ask(status["socket"], "lend", {"pid": os.getpid()})["loan"]
+            except Problem:
+                continue  # it has lent all, or has just ended
+            self.socket = status["socket"]
+            return True
+        return False
 
     def give_back(self) -> None:
         if not self.number:

@@ -182,6 +182,30 @@ def test_borrows_and_gives_back(folder):
         runner.lock.free()
 
 
+def test_a_resting_run_borrows_from_one_that_works(tmp_path):
+    """Else a video of a finished run would start one simulator more than the person allows."""
+    from polar.live import Loan
+    from polar.run.folder import write_json
+
+    resting, working, pole = (tmp_path / n for n in ("resting", "working", "pole"))
+    for run, yars in ((resting, True), (working, True), (pole, False)):
+        run.mkdir()
+        write_json(run / "config.json", {})
+        write_json(run / "task.json", {"uses_yars": yars})
+        write_json(run / "status.json", {"state": "finished", "pid": 0, "socket": ""})
+    assert not Loan(resting).take()  # nobody works
+    runner = Runner(working)
+    try:
+        assert not Loan(pole).take() and not runner.asked  # it needs no YARS
+        loan = Loan(resting)
+        assert loan.take() and loan.number == 7
+        loan.give_back()
+        assert [a for a, _ in runner.asked] == ["lend", "give_back"]
+    finally:
+        runner.control.close()
+        runner.lock.free()
+
+
 def until(app, true, seconds: float = 15) -> bool:  # noqa: F811
     end = time.monotonic() + seconds
     while not true() and time.monotonic() < end:

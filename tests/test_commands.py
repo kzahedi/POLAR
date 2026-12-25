@@ -121,6 +121,7 @@ def test_a_test_never_uses_more_simulators_than_set(c, tmp_path):
     (tmp_path / "slow").touch()
     c.new_run(str(tmp_path / "follow.py"), name="f", simulators=1, settings={"steps_per_update": 500, "pretrain_steps": 0}, start=True)
     pid = status(c, "f")["pid"]
+    wait_for(lambda: "last" in c.policies("f")["policies"])
     import threading
 
     results, most = [], 0

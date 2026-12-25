@@ -10,7 +10,6 @@ from __future__ import annotations
 import fnmatch
 import inspect
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -429,7 +428,7 @@ class Commands:
         return self._send(self.path(run), "give_back", {"loan": loan})
 
     def test_policy(self, run: str = "", policy: str = "best", episodes: int = 5, seed: int = 1_000_000) -> dict:
-        """Lets a saved policy control the robot without exploration and gives back returns, reward terms and measures. "teacher" tests the starting gait. The same seed gives the same starts. A working run lends one of its simulators for it."""
+        """Lets a saved policy control the robot without exploration and gives back returns, reward terms and measures. "teacher" tests the starting gait. The same seed gives the same starts. If a run works, it lends one of its simulators for it."""
         folder = self.path(run)
         episodes, seed = changes.number("episodes", episodes, 1, 100, whole=True), changes.number("seed", seed, 0, 2**31 - 200, whole=True)
         if policy == "teacher":
@@ -441,18 +440,15 @@ class Commands:
         lock = Lock(folder, "trial.lock")
         if not lock.take():
             raise Problem("Another test of this run is going on. Try again when it is done")
-        loan = 0
+        from polar.live import Loan
+
+        loan = Loan(folder)
         try:
-            if true_status(folder)["state"] in WORKING:
-                loan = self.lend(str(folder), os.getpid())["loan"]
+            loan.take()
             result = self._trial({"folder": str(folder.resolve()), "policy": file, "episodes": episodes, "seed": seed})
         finally:
             lock.free()
-            if loan:
-                try:
-                    self.give_back(str(folder), loan)
-                except Problem:
-                    pass  # the run has ended in the meantime
+            loan.give_back()
         found = result["episodes"]
         mean = lambda values: float(np.mean([v for v in values if v is not None and np.isfinite(v)] or [np.nan]))
         ends = {}
