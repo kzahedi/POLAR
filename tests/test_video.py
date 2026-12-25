@@ -1,13 +1,24 @@
 """The video export, without YARS: the pictures come from elsewhere."""
 
+import os
 import shutil
 from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
 
 from polar.run.folder import Problem
 from polar.video import HEIGHT, LEGS, WIDTH, Drawing, Part, make, write
+
+
+@pytest.fixture(scope="session", autouse=True)
+def app():
+    """The drawing would make a smaller one, which is not enough for the tests of the window that come later."""
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
@@ -125,3 +136,46 @@ def test_each_picture_is_shown_at_its_own_time():
     assert all_of_them[:3].tolist() == [7, 15, 23] and step[:3].tolist() == [1, 3, 5] and missing < 0.03
     with pytest.raises(Problem, match="no pictures"):
         in_time([0] * 50, 4, 8)
+
+
+def test_the_terminal_command_films_each_part_from_all_views(part, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from polar import video
+    from polar.commands import Commands
+
+    commands, filmed, drawn = Commands(tmp_path / "runs"), [], []
+    for name in ("a", "b"):
+        commands.new_run("pole", name=name)
+        (tmp_path / "runs" / name / "task.json").write_text('{"uses_yars": true}')
+        (tmp_path / "runs" / name / "policies" / "00000020.npz").touch()
+    monkeypatch.setattr(video, "Commands", lambda: commands)
+    monkeypatch.setattr(video, "find_yars", lambda: Path("yars"))
+    monkeypatch.setattr(video.shutil, "which", lambda name: name)
+
+    def film(run, which, seconds, fps, folder, view, **more):
+        filmed.append((run.name, view))
+        return replace(part, run=run.name, view=view, pictures=part.pictures[len(filmed) % 2 :], step_of=part.step_of[len(filmed) % 2 :])
+
+    monkeypatch.setattr(video, "film", film)
+    monkeypatch.setattr(video, "write", lambda parts, out, title, *more: drawn.append((parts, title)) or out)
+    said = []
+    assert make("a", ["20==It walks", "b:20=Another"], tell=said.append) == tmp_path / "videos" / "a 20-b 20.mp4"
+    assert filmed == [(run, view) for run in ("a", "b") for view in ("front", "side", "top")]
+    (first, second), title = drawn[0]
+    assert (first.caption, first.explained, second.caption, title) == ("", "It walks", "Another", "a learns to walk")
+    assert {len(p.pictures) for p in (first, *first.small)} == {5} and len(said) == 2
+
+
+def test_a_run_stays_where_it_is_until_its_video_is_finished(tmp_path):
+    from polar import fake, manage
+    from polar.video import Wanted, kept
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    fake.make(runs / "a")
+    with kept([Wanted(runs / "a", "0"), Wanted(runs / "a", "1")]):
+        assert "filmed" in manage.hindrance(runs, runs / "a")
+        with pytest.raises(Problem):
+            manage.archive(runs, runs / "a")
+    manage.archive(runs, runs / "a")

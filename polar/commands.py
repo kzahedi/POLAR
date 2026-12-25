@@ -30,6 +30,7 @@ from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append,
 SETTINGS = Path.home() / ".polar" / "settings.json"
 NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
 NAMES += ("about_run", "mark", "rename", "archive", "archived", "bring_back", "delete_run")  # whole runs
+NAMES += ("make_video", "video_progress", "cancel_video", "videos", "suggest_parts")
 
 
 def root_folder() -> Path:
@@ -44,6 +45,11 @@ def runs_folder() -> Path:
     """"runs" in the root folder, or "runs" in ~/.polar/settings.json."""
     own = read_json(SETTINGS).get("runs")
     return Path(own).expanduser() if own else root_folder() / "runs"
+
+
+def videos_folder(runs: Path) -> Path:
+    """"videos" in the root folder, or next to the runs if they are elsewhere."""
+    return (root_folder() if Path(runs) == runs_folder() else Path(runs).resolve().parent) / "videos"
 
 
 def _short(value: Any) -> Any:
@@ -547,3 +553,36 @@ class Commands:
         if "problem" in result:
             raise Problem(f'The test did not work: {result["problem"]}')
         return result
+
+    # -- videos
+
+    def suggest_parts(self, run: str = "") -> dict:
+        """Which policies tell how the robot learned: before learning, the first progress, the first time to the end, a middle stage, the best."""
+        from polar.story import suggest
+
+        folder = self.path(run)
+        return {"run": folder.name, "parts": suggest(rundata.RunData(folder))}
+
+    def make_video(self, run: str = "", parts: list | None = None, seconds: float = 12.0, fps: int = 25, views: list[str] | str | None = None, slow: float = 1.0, title: str = "", out: str = "", preview: bool = False) -> dict:
+        """Begins to film the policies of these parts and comes back at once; video_progress tells how far it is. A part: {"policy": "20", "run"?, "caption"?, "explained"?}, or in words as for `polar video`. Without parts it picks some itself. `preview`: one picture of the first part. The work ends together with the program that began it."""
+        from polar import video_job
+
+        return video_job.begin(self, run, parts, seconds, fps, views, slow, title, out, preview)
+
+    def video_progress(self) -> dict:
+        """The video that is being made, or the last one: what happens now, and how much of each part is done."""
+        from polar import video_job
+
+        return video_job.progress(self)
+
+    def cancel_video(self) -> dict:
+        """Ends the work on a video. Its simulator is closed and nothing half finished is left."""
+        from polar import video_job
+
+        return video_job.cancel(self)
+
+    def videos(self) -> dict:
+        """The finished videos, the newest first."""
+        from polar import video_job
+
+        return video_job.finished(self)

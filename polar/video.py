@@ -11,17 +11,19 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import numpy as np
 
-from polar.commands import Commands, root_folder
+from polar.commands import Commands, videos_folder
 from polar.live import Loan, policy_file
 from polar.policy import Policy
-from polar.run.folder import Problem, read_json
+from polar.run.folder import IN_USE, Lock, Problem, read_json, replace
 from polar.rundata import RunData
+from polar.yars import YarsError, find_yars
 
 WIDTH, HEIGHT = 1920, 1080
 LEFT, TOP, GAP = 40, 116, 12
@@ -32,6 +34,7 @@ FIRST = ("front left", "centre right", "rear left")  # these three stand togethe
 PAST = 8.0  # seconds that the steps go back
 VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((4.0, 3.2, 0.7), (0.0, 0.0, 0.8))}  # front: as the robot file has it
 VIEW_NAMES = {"front": "from the front", "side": "from the side", "top": "from above", "low": "from low down"}
+FEW, BRIEF = 2, 4.0  # pictures for each second of a walk of which only one is wanted, and how long it is at most
 STRONGEST = 260  # connections that are drawn for each layer
 
 
@@ -62,16 +65,22 @@ class Part:
     file: Path = Path()  # a copy of the policy, since "newest" may be another one a moment later
 
 
-def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print) -> Part:
-    """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time."""
+@dataclass
+class Wanted:
+    """A part before it is filmed."""
+
+    run: Path
+    policy: str
+    caption: str = ""
+    explained: str = ""
+
+
+def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
+    """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time. `told` hears how much is done, from 0 to 1."""
     from polar.task import load_task, make_env
 
     config, about = read_json(run / "config.json"), read_json(run / "task.json")
-    if not about.get("uses_yars", True):
-        raise Problem("Only robots in YARS can be filmed")
-    file = policy_file(run, which)
-    if not file.exists():
-        raise Problem(f'"{run.name}" has no policy "{which}". The command policies shows all there are')
+    file = _file(run, which)
     policy, loan, env = Policy.load(file), Loan(run), None
     task = load_task(config["task"]["file"])
     rate, physics = round(about["steps_per_second"]), json.loads(Path(task(config["task"].get("settings")).robot_file()).read_text())["yars"]["simulator"]["frequency"]
@@ -88,13 +97,14 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         made = [_pictures(folder)]  # how many there are at the start and after each step
         feet = [next((i for i, n in enumerate(names) if n.startswith("contact") and leg in n), -1) for leg in LEGS]
         rng = np.random.default_rng(seed)
-        for _ in range(round(seconds * rate)):
+        for k in range(steps := round(seconds * rate)):
             layers.append(policy.look(x)["layers"])
             s = env.step(np.clip(policy.act(x, env.state(), rng, False)[0], -1, 1))
             x = np.asarray(s.observation, np.float32)
             values = list(env.signals().values())
             ground.append([values[i] > 0.5 if i >= 0 else False for i in feet])
             made.append(_pictures(folder))
+            told((k + 1) / steps)
             if s.ended:
                 ended = s.ended
                 break
@@ -104,7 +114,10 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
             env.close()
         loan.give_back()
     pictures = sorted(folder.glob("frame_*.png"))
-    which, step_of, missing = in_time(made, physics // rate, every)
+    try:
+        which, step_of, missing = in_time(made, physics // rate, every)
+    except Problem as e:
+        raise Problem(f"The view {VIEW_NAMES[view]} is missing. {e}") from None
     if missing > 0.02:
         tell(f"{run.name} from the {view}: {missing:.0%} of the pictures are missing, the one before stays a little longer")
     data = RunData(run)
@@ -113,7 +126,21 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     steps = before[-1]["steps"] if before else 0
     return Part(run.name, policy.version, [pictures[i] for i in which], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of, 1 / rate, measures, ended,
-                updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every, view=view, file=copy)
+                updates, returns, steps / rate / 3600, policy.version == 0 and copies(config, about), slow=physics / fps / every, view=view, file=copy)
+
+
+def _file(run: Path, which: str) -> Path:
+    if not read_json(run / "task.json").get("uses_yars", True):
+        raise Problem("Only robots in YARS can be filmed")
+    file = policy_file(run, which)
+    if not file.exists():
+        raise Problem(f'"{run.name}" has no policy "{which}". The command policies shows all there are')
+    return file
+
+
+def copies(config: dict, about: dict) -> bool:
+    """Whether a run begins as a copy of the starting gait. Older runs do not say how long they copied."""
+    return bool(about.get("has_teacher") and config["method"]["settings"].get("pretrain_steps", 1))
 
 
 def _pictures(folder: Path) -> int:
@@ -323,7 +350,7 @@ class Drawing:
                 self._text(p, x, 1032, text, 18, theme.MUTED)
 
 
-def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[str], None] = print) -> Path:
+def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[str], None] = print, told: Callable[[int, float], None] = lambda part, share: None) -> Path:
     """Draws every picture and gives them to ffmpeg."""
     if not (program := shutil.which("ffmpeg")):
         raise Problem("ffmpeg is needed to write a video, and it was not found")
@@ -331,27 +358,31 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
     command = [program, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{WIDTH}x{HEIGHT}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(new)]
     process = subprocess.Popen(command, stdin=subprocess.PIPE)
     try:
-        for part in parts:
+        for k, part in enumerate(parts):
             drawing.begin(part)
             n, soft = len(part.pictures), max(round(fps * 0.4), 1)
             for i in range(n):
                 fade = max(1 - i / soft, 1 - (n - 1 - i) / soft, 0.0)
                 image = drawing.frame(i, fade)  # needs a name, or its memory is gone before it is written
                 process.stdin.write(bytes(image.constBits()))
+                told(k, (i + 1) / n)
             tell(f"Drawn: {part.run}, update {part.version}, {n / fps:.1f} s")
         process.stdin.close()
         if process.wait():
             raise Problem("ffmpeg could not write the video")
+        if out.exists():
+            raise Problem(f"In the meantime somebody else has made {out}. POLAR does not write over it")
         os.replace(new, out)
     finally:
         if process.poll() is None:
             process.kill()
+            process.wait()
         new.unlink(missing_ok=True)
     return out
 
 
-def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
-    """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps=A sentence in the picture"."""
+def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, out: Path) -> None:
+    """Finds what would go wrong before anything is filmed."""
     if unknown := [v for v in views if v not in VIEWS]:
         raise Problem(f'There is no view "{unknown[0]}"; there are: {", ".join(VIEWS)}')
     if len(views) not in (1, 3):
@@ -360,28 +391,94 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
         raise Problem("Film at least 3 seconds")
     if not 0.25 <= slow <= 8:
         raise Problem('"slow" must be from 0.25 to 8')
-    commands, parts = Commands(), []
-    folder = commands.path(run)
-    target = Path(out).expanduser().resolve() if out else root_folder() / "videos" / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
-    if target.exists():
-        raise Problem(f"{target} is already there. Give another name; POLAR does not write over it")
+    if not 1 <= fps <= 100:
+        raise Problem("Pictures per second must be from 1 to 100")
+    if not parts:
+        raise Problem("A video needs at least one part")
+    if out.exists():
+        raise Problem(f"{out} is already there. Give another name; POLAR does not write over it")
+    for part in parts:
+        _file(part.run, part.policy)
+    if not shutil.which("ffmpeg"):
+        raise Problem("ffmpeg is needed to write a video, and it was not found")
+    try:
+        find_yars()
+    except YarsError as e:
+        raise Problem(str(e)) from None
+
+
+def shoot(part: Wanted, space: Path, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
+    """Films one part from all views."""
+    walks: list[Part] = []
+    for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
+        size = ALONE if len(views) == 1 else SMALL if v else LARGE
+        walks.append(film(part.run, part.policy if not walks else str(walks[0].file), seconds, fps, space / str(v), view=view, size=size, slow=slow, tell=tell if not v else lambda text: None, told=lambda share, v=v: told((v + share) / len(views))))
+    if any(not np.array_equal(w.ground, walks[0].ground) for w in walks):
+        raise Problem("The walk was not the same from each view. Try again, or with one view")
+    shortest = min(len(w.pictures) for w in walks)
+    for w in walks:  # all end with the same step
+        w.pictures, w.step_of = w.pictures[-shortest:], w.step_of[-shortest:]
+    walks[0].small = tuple(walks[1:])
+    walks[0].caption, walks[0].explained = part.caption, part.explained
+    return walks[0]
+
+
+def still(wanted: Wanted, out: Path, title: str, seconds: float, views: tuple[str, ...] | list[str], slow: float, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
+    """One picture from the first seconds of a part. The robot only walks for a moment and YARS takes few pictures, which is much quicker than the whole part."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with picture_space(out.parent) as space:
+        part = shoot(wanted, Path(space), min(seconds, BRIEF), FEW, views, tell=lambda text: None, told=lambda share: told(0, "filming", share))
+        part.slow = slow
+        drawing = Drawing(title)
+        drawing.begin(part)
+        replace(out, lambda new: drawing.frame(len(part.pictures) - 1).save(str(new)))
+    return out
+
+
+def picture_space(folder: Path) -> tempfile.TemporaryDirectory:
+    """For the pictures of YARS, on the drive of the videos, since they are many. Its name says whose it is."""
+    return tempfile.TemporaryDirectory(prefix=f".pictures-{os.getpid()}-", dir=folder)
+
+
+@contextmanager
+def kept(wanted: list[Wanted]) -> Iterator[None]:
+    """Nobody moves or deletes the runs until the video is finished, also not between two views or while it is drawn."""
+    locks = [Lock(folder, IN_USE) for folder in {one.run for one in wanted}]
+    try:
+        for lock in locks:
+            if not lock.take(0.5, shared=True):
+                raise Problem(f'"{lock.path.parent.name}" is being moved or deleted at the moment')
+        yield
+    finally:
+        for lock in locks:
+            lock.free()
+
+
+def produce(wanted: list[Wanted], target: Path, title: str, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, tell: Callable[[str], None] = print, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
+    """Films all parts and puts them together. `told` hears for each part "filming" or "drawing" and how much of it is done."""
+    parts = []
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".pictures-", dir=target.parent) as space:
-        for k, which in enumerate(policies):
-            which, _, words = which.partition("=")
-            caption, _, explained = words.partition("=")
-            other, _, number = which.rpartition(":")
-            source, walks = commands.path(other) if other else folder, []
-            for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
-                size = ALONE if len(views) == 1 else SMALL if v else LARGE
-                walks.append(film(source, number if not walks else str(walks[0].file), seconds, fps, Path(space) / f"{k}-{v}", view=view, size=size, slow=slow, tell=tell if not v else lambda text: None))
-            if any(not np.array_equal(w.ground, walks[0].ground) for w in walks):
-                raise Problem("The walk was not the same from each view. Try again, or with one view")
-            shortest = min(len(w.pictures) for w in walks)
-            for w in walks:  # all end with the same step
-                w.pictures, w.step_of = w.pictures[-shortest:], w.step_of[-shortest:]
-            walks[0].small = tuple(walks[1:])
-            parts.append(walks[0])
-            parts[-1].caption, parts[-1].explained = caption, explained
+    with kept(wanted), picture_space(target.parent) as space:
+        for k, one in enumerate(wanted):
+            parts.append(shoot(one, Path(space) / str(k), seconds, fps, views, slow, tell, lambda share, k=k: told(k, "filming", share)))
+            told(k, "filmed", 1.0)
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
-        return write(parts, target, title or f"{folder.name} learns to walk", fps, tell)
+        return write(parts, target, title, fps, tell, lambda k, share: told(k, "drawing", share))
+
+
+def read_part(commands: Commands, folder: Path, words: str) -> Wanted:
+    """"svenja-3:0=Her first steps=A sentence in the picture". Without a run it is a policy of `folder`."""
+    which, _, words = words.partition("=")
+    caption, _, explained = words.partition("=")
+    other, _, number = which.rpartition(":")
+    return Wanted(commands.path(other) if other else folder, number, caption, explained)
+
+
+def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
+    """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps=A sentence in the picture"."""
+    commands = Commands()
+    folder = commands.path(run)
+    wanted = [read_part(commands, folder, words) for words in policies]
+    target = Path(out).expanduser().resolve() if out else videos_folder(commands.folder) / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
+    check(wanted, seconds, fps, views, slow, target)
+    return produce(wanted, target, title or f"{folder.name} learns to walk", seconds, fps, views, slow, tell)
