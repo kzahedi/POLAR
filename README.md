@@ -20,6 +20,7 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Tests without exploration:** a run tests its policy by itself every so many updates, always from the same starts, and shows the results as a second curve. The best policy is chosen by these tests.
 - **Levelled off:** POLAR says when the return has stopped growing. If you like, the run ends then.
 - **Several random starts:** the same run several times with other random numbers, one after the other, to see what was luck.
+- **Tidy up:** a right click on a run archives, renames or deletes it, gives it a note or a star, or frees up space.
 - **MCP:** Claude and other assistants can use everything the window can.
 
 ![The Policy tab: one neuron of the critic with everything it listens to](doc/pictures/policy.png)
@@ -46,6 +47,19 @@ The same from the command line:
 ```
 
 Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs. For another place, such as a large drive, add `"root": "/path/to/folder"` to `~/.polar/settings.json`; runs and videos are kept there. A run keeps everything it records until you delete it with `polar delete`.
+
+A right click on a run in the window shows what can be done with it. The same in the terminal:
+
+```sh
+.venv/bin/polar mark first --star --note "balances after 20 updates"
+.venv/bin/polar rename first pole-best
+.venv/bin/polar archive pole-best      # out of the list, nothing is lost
+.venv/bin/polar bring-back pole-best
+.venv/bin/polar space pole-best        # what takes the room
+.venv/bin/polar delete-run pole-best   # into the Trash, after a question
+```
+
+The archive is the folder `runs archive` next to `runs`. A run that is working, tested, filmed or shown live cannot be moved, renamed or deleted.
 
 ## Svenja
 

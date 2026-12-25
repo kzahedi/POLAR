@@ -48,6 +48,14 @@ The runner lives on when the window closes. The window only reads files and send
 - Commands over the control socket of a run (Unix socket in a folder only this user can open, `status.json` names it), one JSON line each way: `{"do": ..., "with": {...}}` → `{"done": ...}` or `{"problem": "..."}`. `pause`, `continue`, `stop` (saves), `change` (`settings`, `losses`, `rewards`, `simulators`), `add_loss`, `lend` / `give_back` (one simulator for Live), `save_policy`, `ping`.
 - `polar/commands.py`, class `Commands(runs_folder)`: everything that the window and MCP can do, without Qt: `status`, `tasks`, `task`, `methods`, `method`, `new_run`, `start`, `pause`, `continue_`, `stop`, `settings`, `change`, `metrics`, `episodes`, `policies`, `policy`, `test_policy`, `tests`, `random_starts`, `log`. Returns JSON. The window calls it too, and adds `show` and `picture`.
 
+## Whole runs: `polar/manage.py`
+
+- Archive, bring back, rename, delete, note and star, sizes. `Commands` has `about_run`, `mark`, `rename`, `archive`, `archived`, `bring_back` and `delete_run`; all of them want the exact name. The archive is `<runs folder> archive`, next to the runs and on the same drive, so a run is moved in one step and never copied. Its names stay taken.
+- All or nothing: whoever is in the way is found before anything is touched, and if a step fails, those before it are undone.
+- Three locks say that a run is used: `runner.lock` (works), `trial.lock` (is tested), `in use.lock` (shown live or filmed, held together by every `Loan` in `polar/live.py`). Whatever else reads a run for a while should hold one too.
+- Random starts: whenever one of a group is renamed or leaves the list or comes back, `next` of the others in the list is set again in the order of the seeds. The config of a working run is never written; if it names the run in question, the command is refused.
+- `delete_run` uses the Trash of the system (`to_trash`, which tests replace). If that does not work, nothing is deleted.
+
 ## The folder of a run
 
 | File | |
@@ -63,10 +71,12 @@ The runner lives on when the window closes. The window only reads files and send
 | `policies/` | `00000120.npz` (number of the update) at intervals, `best.npz`, `last.npz` |
 | `recordings/` | some episodes step by step, npz: `observations`, `actions`, `means`, `spreads`, `rewards` (T, R), `values`, `states`, `signals` (T, S), `signal_names`, `ended`, `version`. At most 100 are kept |
 | `state.pt` | everything to continue; written to a new file first, then renamed. It names its reward terms: if the task has others now, half-collected steps are dropped |
+| `marks.json` | `{"note"?, "star"?}`, written by whoever manages the runs, also while the run works |
 | `live.log` | what the process of the Live tab said |
 
 ## Window: `polar/window/`
 
+- `run_menu.py`: the menu of a run and its questions. If the chosen run disappears, the window shows it under its new name (it has the same `created`) or else its neighbour; without any run, panels get `show_run(None)`.
 - `app.py`: the window, list of runs, tabs, a timer that refreshes. `forms.py`: forms from `Setting` and `Term`. `plots.py`: curves. `door.py`: the socket for MCP.
 - A panel is a `QWidget` with `title`, `show_run(run: RunData | None)` when another run is chosen, `refresh()` about once a second while it is visible and there is something new. It never waits for anything: whatever takes longer than 20 ms runs elsewhere. A panel may take `actions`, `commands` or `folder` in its constructor (passed by name); the window calls its `close()` at the end.
 - Task, Method, Learn, Compare in `task_panel.py`, `method_panel.py`, `learn_panel.py`, `compare_panel.py`. Policy, Episodes, Live in `policy_panel.py`, `episodes_panel.py`, `live_panel.py`, and `polar/live.py` for the player process.
