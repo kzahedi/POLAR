@@ -85,6 +85,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         env = make_env(task, config["task"].get("settings"), window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
+        made = [_pictures(folder)]  # how many there are at the start and after each step
         feet = [next((i for i, n in enumerate(names) if n.startswith("contact") and leg in n), -1) for leg in LEGS]
         rng = np.random.default_rng(seed)
         for _ in range(round(seconds * rate)):
@@ -93,6 +94,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
             x = np.asarray(s.observation, np.float32)
             values = list(env.signals().values())
             ground.append([values[i] > 0.5 if i >= 0 else False for i in feet])
+            made.append(_pictures(folder))
             if s.ended:
                 ended = s.ended
                 break
@@ -101,23 +103,36 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         if env is not None:
             env.close()
         loan.give_back()
-    per_step, n = physics // rate, len(ground)
-    pictures = spaced(sorted(folder.glob("frame_*.png")), every, n * per_step)
-    # The last picture belongs to the last step, and from there they go back evenly. The very last may be half written.
-    step_of = n - 1 - (np.arange(len(pictures))[::-1] * every) // per_step
-    use = (step_of >= 0) & (np.arange(len(pictures)) < len(pictures) - 1)
+    pictures = sorted(folder.glob("frame_*.png"))
+    which, step_of, missing = in_time(made, physics // rate, every)
+    if missing > 0.02:
+        tell(f"{run.name} from the {view}: {missing:.0%} of the pictures are missing, the one before stays a little longer")
     data = RunData(run)
     before = [line for line in data.metrics if line["update"] <= max(policy.version, 0)]
     updates, returns = curve(data)
     steps = before[-1]["steps"] if before else 0
-    return Part(run.name, policy.version, [p for p, u in zip(pictures, use) if u], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
-                [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of[use], 1 / rate, measures, ended,
+    return Part(run.name, policy.version, [pictures[i] for i in which], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
+                [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of, 1 / rate, measures, ended,
                 updates, returns, steps / rate / 3600, policy.version == 0 and about.get("has_teacher", False), slow=physics / fps / every, view=view, file=copy)
 
 
-def spaced(pictures: list[Path], every: int, physics: int) -> list[Path]:
-    """One picture for each n-th step of the physics. Not every YARS can leave pictures out; one that cannot has saved them all."""
-    return pictures[::-1][::every][::-1] if every > 1 and len(pictures) > physics * (1 + every) / 2 / every else pictures
+def _pictures(folder: Path) -> int:
+    return sum(name.startswith("frame_") for name in os.listdir(folder))
+
+
+def in_time(made: list[int], per_step: int, every: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """Which picture to show at each moment, `every` steps of the physics apart, the step of the policy it belongs to, and
+    the share of moments without a picture of their own. `made`: how many pictures there were at the start and after each
+    step. YARS leaves one out now and then, and some save one for every step of the physics, so they cannot just be counted."""
+    n = len(made) - 1
+    when = np.concatenate([np.zeros(0)] + [(i + np.arange(1, new + 1) / new) * per_step for i, new in enumerate(np.diff(made)) if new > 0])
+    if len(when) < 2:
+        raise Problem("YARS has saved no pictures. Is its window open on the screen?")
+    when = when[:-1]  # the very last may be half written
+    moments = np.arange(every, n * per_step + 1, every)
+    after = np.searchsorted(when, moments).clip(1, len(when) - 1)
+    nearest = np.where(moments - when[after - 1] <= when[after] - moments, after - 1, after)
+    return made[0] + nearest, (moments - 1) // per_step, float(np.mean(np.diff(nearest, prepend=-1) == 0))
 
 
 def curve(data: RunData) -> tuple[np.ndarray, np.ndarray]:

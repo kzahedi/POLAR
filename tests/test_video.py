@@ -108,10 +108,20 @@ def test_an_explanation_is_in_the_large_picture(part):
     assert after.pixelColor(LEFT + 5, y - 20) == before.pixelColor(LEFT + 5, y - 20)
 
 
-def test_a_simulator_that_saves_every_picture_is_noticed():
-    from polar.video import spaced
+def test_each_picture_is_shown_at_its_own_time():
+    from polar.video import in_time
 
-    numbers = lambda n: [Path(f"{k}.png") for k in range(n)]
-    assert spaced(numbers(110), 8, 800) == numbers(110)  # 800 steps and some before the start, every eighth
-    left = spaced(numbers(880), 8, 800)
-    assert len(left) == 110 and left[-1].stem == "879" and left[-2].stem == "871"
+    # 100 steps of the policy with 4 of the physics each, and a picture for every eighth: one for every second step
+    made = [3 + k // 2 for k in range(101)]  # three before the start
+    which, step, missing = in_time(made, 4, 8)
+    assert which[:3].tolist() == [3, 4, 5] and step[:3].tolist() == [1, 3, 5] and len(which) == 50 and missing < 0.03
+    # Some are missing: those after them are still at their own time
+    lost = [3 + k // 2 - max(0, min(k // 2 - 20, 6)) for k in range(101)]
+    late, same_step, missing = in_time(lost, 4, 8)
+    assert (step == same_step).all() and missing > 0.1
+    assert (late[:20] == which[:20]).all() and (late[27:49] == which[27:49] - 6).all()
+    # A simulator that saves every step of the physics
+    all_of_them, step, missing = in_time([4 * k for k in range(101)], 4, 8)
+    assert all_of_them[:3].tolist() == [7, 15, 23] and step[:3].tolist() == [1, 3, 5] and missing < 0.03
+    with pytest.raises(Problem, match="no pictures"):
+        in_time([0] * 50, 4, 8)
