@@ -40,3 +40,18 @@ def of_run(run: RunData, since: int = 0) -> dict | None:
         if len(points) >= 8:
             return level(*zip(*points), since)
     return None
+
+
+def seconds_left(run: RunData, now: float) -> float | None:
+    """How long a working run still needs at the speed of its last updates. None: nobody knows, because it has only begun or has no end, or its last update is too long ago."""
+    until, rows = run.config.get("until"), run.metrics[-31:]
+    if run.status.get("state") != "running" or not until or len(rows) < 11:
+        return None  # the very first updates are slow, a time from them would only frighten
+    times, steps = np.diff([r["time"] for r in rows]), np.diff([r["steps"] for r in rows])
+    usual = float(np.median(times))
+    if usual <= 0 or now - rows[-1]["time"] > max(60.0, 10 * usual):
+        return None
+    good = (times > 0) & (times <= 5 * usual) & (steps > 0)  # without pauses, and times when it was stopped
+    if not good.any():
+        return None
+    return max(0.0, until - run.status.get("steps", rows[-1]["steps"])) * float(times[good].sum() / steps[good].sum())

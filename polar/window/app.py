@@ -8,22 +8,25 @@ import inspect
 import json
 import signal
 import sys
+import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, QModelIndex, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, QModelIndex, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import QApplication, QInputDialog, QListView, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QInputDialog, QListView, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
 
+from polar.progress import seconds_left
 from polar.rundata import Lines, RunData, runs
-from polar.window import theme, words
+from polar.window import notify, theme, words
 from polar.window.actions import Actions
 from polar.window.columns import columns
 from polar.window.door import HOME, Answer, Door
 from polar.window.new_run import NewRun, most_simulators
+from polar.window.robot_check import Watch
 from polar.window.widgets import Stepper, app_font, button, column, draw_spark, dress, row, rule, text
 from polar.window.work import background
 
@@ -135,17 +138,30 @@ class RunDelegate(QStyledItemDelegate):
 class Controls(QWidget):
     """How the chosen run is doing, and the hand on it."""
 
+    look = Signal()  # at what is suspicious about the robot
+
     def __init__(self, actions: Actions):
         super().__init__()
         self.actions, self.run, self.busy, self.wanted = actions, None, "", None
         self.state = text("", "strong")
         self.message = text("", "small", wrap=True)
+        self.doubt = text("", "small", wrap=True)
+        self.doubt.linkActivated.connect(lambda _: self.look.emit())
+        self.watch = Watch(actions, self)
+        self.watch.came.connect(self._checked)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(4)
         self.progress.setMaximum(1000)
         self.progress.setStyleSheet(f"QProgressBar {{ background: {theme.LINE}; border: none; border-radius: 2px; }} QProgressBar::chunk {{ background: {theme.ACCENT}; border-radius: 2px; }}")
         self.steps = text("", "small")
+        self.left = text("", "small")
+        self.notify = QCheckBox("Notify me when a run needs me")
+        self.notify.setStyleSheet(f"font-size: {theme.SMALL}px; color: {theme.MUTED};")
+        self.notify.setToolTip("A message of macOS when a run is finished, stops because of a problem or has levelled off, as long as this window is open")
+        self.notify.setChecked(notify.wanted())
+        self.notify.setVisible(notify.possible())
+        self.notify.clicked.connect(self._notify)
         self.until = button("", "quiet", self._more, "Change after how many steps the run ends")
         self.until.setStyleSheet(f"font-size: {theme.SMALL}px; min-height: 18px; padding: 0 4px;")
         self.go = button("Start", "main", lambda: self._do("start"))
@@ -159,12 +175,13 @@ class Controls(QWidget):
         self.send.timeout.connect(self._send_simulators)
         names = column(text("Simulators"), self.working, gap=0)
         steps = row(self.steps, None, self.until, gap=4)
-        self.setLayout(column(self.state, self.message, steps, self.progress, row(self.go, self.on, self.pause, self.stop, gap=8), rule(), row(names, None, self.simulators), gap=9, margins=(18, 14, 16, 16)))
+        self.setLayout(column(self.state, self.message, self.doubt, steps, self.progress, self.left, row(self.go, self.on, self.pause, self.stop, gap=8), rule(), row(names, None, self.simulators), self.notify, gap=9, margins=(18, 14, 16, 16)))
         self.show_run(None)
 
     def show_run(self, run: RunData | None) -> None:
         self.run, self.busy, self.wanted = run, "", None
         self.setVisible(run is not None)
+        self.doubt.hide()
         self.refresh()
 
     def refresh(self) -> None:
@@ -189,8 +206,10 @@ class Controls(QWidget):
         self.message.setVisible(bool(message))
         steps, until = s.get("steps", 0), c.get("until") or 0
         rate = s.get("steps_per_second") or 0
-        left = f", about {words.span((until - steps) / rate)} left" if state == "running" and rate > 0 and until > steps else ""
-        self.steps.setText(f"{words.number(steps)} steps{left}")
+        left = seconds_left(self.run, time.time()) if state == "running" and not self.busy else None
+        self.left.setText("" if left is None else words.left(left).capitalize())
+        self.left.setVisible(left is not None)
+        self.steps.setText(f"{words.number(steps)} steps")
         self.steps.setToolTip(f"{steps:,} steps, {rate:,.0f} per second")
         self.until.setText(f"of {words.short(until / 1e6)} M" if until else "no end")
         self.progress.setValue(int(1000 * min(1, steps / until)) if until else 0)
@@ -210,6 +229,22 @@ class Controls(QWidget):
         lent = f", {s['lent']} for Live" if s.get("lent") else ""
         active and self.working.setToolTip("A simulator finishes its piece of work before it closes; new ones join as soon as they are open.")
         self.working.setText(f"{self.simulators.value} wanted, {s.get('working', 0)} working{lent}" if active else "opened at the start")
+
+        self.watch.follow(self.run)
+
+    def _checked(self, found: dict | str) -> None:
+        serious = [f for f in found.get("findings") or [] if f["serious"]] if isinstance(found, dict) else []
+        if serious:
+            more = f", and {len(serious) - 1} more" if len(serious) > 1 else ""
+            self.doubt.setText(f"<span style='color:{theme.BAD}'>●</span>&nbsp; {serious[0]['what'].partition(':')[0]}{more}. <a style='color:{theme.ACCENT}' href='task'>Look</a>")
+        self.doubt.setVisible(bool(serious))
+
+    def _notify(self, on: bool) -> None:
+        try:
+            notify.want(on)
+        except (OSError, ValueError) as e:
+            self.notify.setChecked(not on)
+            self.actions.problem(f"This could not be saved in {notify.SETTINGS}: {e}")
 
     def _do(self, what: str) -> None:
         run = self.run
@@ -337,6 +372,8 @@ class Window(QMainWindow):
         self.none.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.none.setContentsMargins(16, 60, 16, 0)
         self.controls = Controls(self.actions)
+        self.controls.look.connect(lambda: self.show_place(tab="Task"))
+        self.notifier = notify.Notifier(self)
         head = row(text("Runs", "heading"), None, button("New run", "", self.new_run))
         head.setContentsMargins(18, 14, 16, 10)
         side = QWidget()
@@ -418,6 +455,7 @@ class Window(QMainWindow):
 
         def then(rows: list[tuple]) -> None:
             self.model.put(rows)
+            self.notifier.see([(r[0], r[1]) for r in rows])
             self.none.setVisible(not rows)
             self.list.setVisible(bool(rows))
             self.side_layout.setStretch(1, 0 if rows else 1)
