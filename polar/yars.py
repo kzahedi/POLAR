@@ -36,13 +36,14 @@ class YarsError(RuntimeError):
 
 @dataclass(frozen=True)
 class Value:
-    """One number that the robot reports or takes. YARS sends and expects low..high; that means real_low..real_high, for joints in degrees."""
+    """One number that the robot reports or takes. YARS sends and expects low..high; that means real_low..real_high, for joints in degrees, for the torque of a motor in percent of its maximum."""
 
     name: str
     low: float
     high: float
     real_low: float
     real_high: float
+    unit: str = "degrees"
 
 
 def find_yars() -> Path:
@@ -72,9 +73,14 @@ def _parts(part: dict, places: dict, angles: str) -> list[tuple[str, float, floa
         a = places.get(axis)
         if isinstance(a, dict) and a.get("mode", "active") == "active":
             inside = a.get("deflection", {})
-            real, mapped = (inside.get("domain"), inside.get("mapping")) if angles == "sensor" else (a.get("deflection"), a.get("mapping"))
-            found.append(_range(real, mapped))
+            found.append(_range(inside.get("domain"), inside.get("mapping")) if angles == "sensor" else _motor(a))
     return found
+
+
+def _motor(a: dict) -> tuple[float, float, float, float]:
+    """A motor of the type "force" gets a torque: its largest command always pushes with all its strength in the direction that the command counts as up."""
+    low, high, *angles = _range(a.get("deflection"), a.get("mapping"))
+    return (low, high, -100, 100) if a.get("type") == "force" else (low, high, *angles)
 
 
 def _range(real: dict | None, mapped: dict | None) -> tuple[float, float, float, float]:
@@ -85,8 +91,8 @@ def _range(real: dict | None, mapped: dict | None) -> tuple[float, float, float,
     return (low, high, a, b) if low <= high else (high, low, b, a)
 
 
-def _named(name: str, ranges: list[tuple[float, float, float, float]]) -> list[Value]:
-    return [Value(name if len(ranges) == 1 else f"{name} {i}", *map(float, r)) for i, r in enumerate(ranges, 1)]
+def _named(name: str, ranges: list[tuple[float, float, float, float]], unit: str = "degrees") -> list[Value]:
+    return [Value(name if len(ranges) == 1 else f"{name} {i}", *map(float, r), unit) for i, r in enumerate(ranges, 1)]
 
 
 def _nothing(robot: dict) -> None:
@@ -116,10 +122,11 @@ def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[li
     for m in robot.get("actuators", []):
         if m.get("#tag") == "fixed":
             continue
+        axes = [a for a in (m, *m.get("rotational", {}).values(), *m.get("translational", {}).values()) if isinstance(a, dict)]
         ranges = _parts(m, m.get("translational", {}), "motor") + _parts(m, m.get("rotational", {}), "motor")
         if not ranges and m.get("mode", "active") == "active":
-            ranges = [_range(m.get("deflection"), m.get("mapping"))]
-        motors += _named(m["name"], ranges)
+            ranges = [_motor(m)]
+        motors += _named(m["name"], ranges, "percent" if any(a.get("type") == "force" for a in axes) else "degrees")
     return sensors, motors, float(robot.get("controller", {}).get("frequency", 100))
 
 

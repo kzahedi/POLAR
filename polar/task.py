@@ -39,6 +39,14 @@ class Command:
 
 
 @dataclass(frozen=True)
+class Rate:
+    """An observation: how fast the sensors with such a name change. For joints in degrees per second, `most` is what usually occurs."""
+
+    sensor: str
+    most: float
+
+
+@dataclass(frozen=True)
 class State:
     """One value cut into ranges, for a table. The outer ranges also take all that lies beyond them."""
 
@@ -113,7 +121,7 @@ class Task:
     steps_per_second: float = 50  # with a robot, its file says it
     discount: float = 0.99
     settings: tuple[Setting, ...] = ()
-    observe: tuple | list = ()  # names of sensors, with * for anything, Command and Clock
+    observe: tuple | list = ()  # names of sensors, with * for anything, Command, Rate and Clock
     actions: tuple | list = ()  # Channel for commands of any size, or action(...) for choices; with a robot, all motors
     states: tuple | list = ()  # state(...), if a table can learn it
     mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
@@ -253,6 +261,12 @@ def _channels(task: Task) -> tuple[list[Channel], list[tuple[str, Any]]]:
                 v = task._motor_values[i]
                 channels.append(Channel(f"command {v.name}", v.real_low, v.real_high, _unit(v)))
                 places.append(("command", i))
+        elif isinstance(o, Rate):
+            for i in _matching(o.sensor, task._sensor_values, task.robot):
+                v = task._sensor_values[i]
+                most = o.most if v.real_high >= v.real_low else -o.most
+                channels.append(Channel(f"speed {v.name.removeprefix('sensor ')}", -most, most, f"{_unit(v)}/s".removeprefix("/")))
+                places.append(("rate", (i, abs(v.real_high - v.real_low) / (v.high - v.low) * task.steps_per_second / o.most)))
         else:
             for i in _matching(o, task._sensor_values, task.robot):
                 v = task._sensor_values[i]
@@ -270,7 +284,7 @@ def _channels(task: Task) -> tuple[list[Channel], list[tuple[str, Any]]]:
 
 
 def _unit(v: Value) -> str:
-    return "" if (v.low, v.high) == (v.real_low, v.real_high) else "degrees"
+    return "" if (v.low, v.high) == (v.real_low, v.real_high) else v.unit
 
 
 def _info(task: Task) -> TaskInfo:
@@ -322,6 +336,9 @@ class TaskEnv:
         self._from = np.array([p for k, p in places if k == "sensor"], int)
         self._command_to = np.array([s for s, (k, _) in zip(slots, places) if k == "command"], int)
         self._command_from = np.array([p for k, p in places if k == "command"], int)
+        self._rate_to = np.array([s for s, (k, _) in zip(slots, places) if k == "rate"], int)
+        self._rate_from = np.array([p[0] for k, p in places if k == "rate"], int)
+        self._rate_scale = np.array([p[1] for k, p in places if k == "rate"])
         v = task._sensor_values
         self._low = np.array([v[i].low for i in self._from])
         self._scale = np.array([2 / (v[i].high - v[i].low) for i in self._from])
@@ -359,12 +376,14 @@ class TaskEnv:
         if t._yars:
             t.sensors, t.commands = t._yars.reset(), np.zeros(len(t._motor_values))
         t.begin()
+        self._last = t.sensors
         return self._observe()
 
     def step(self, action: np.ndarray | int) -> Step:
         t = self.task
         what = t.actions[int(action)].value if self.info.discrete else np.clip(np.asarray(action, float), -1, 1)
         if t._yars:
+            self._last = t.sensors
             t.commands = np.asarray(t.command(np.asarray(what, float)), float)
             t.sensors = t._yars.step(t._to_yars(t.commands))
         else:
@@ -409,6 +428,8 @@ class TaskEnv:
             o[self._to] = (t.sensors[self._from] - self._low) * self._scale - 1
         if len(self._command_to):
             o[self._command_to] = t.commands[self._command_from]
+        if len(self._rate_to):
+            o[self._rate_to] = (t.sensors[self._rate_from] - self._last[self._rate_from]) * self._rate_scale
         for k, seconds in self._clocks:
             a = 2 * np.pi * t.turn(seconds)
             o[k], o[k + 1] = np.sin(a), np.cos(a)

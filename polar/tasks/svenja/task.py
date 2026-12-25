@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from polar.api import Setting
-from polar.task import Clock, Command, Task, end, measure, observation, reward
+from polar.task import Clock, Command, Rate, Task, end, measure, observation, reward
 from polar.tasks.svenja.gait import FEET, TRIPODS, Gait
 
 PAIRS = ("front", "centre", "rear")
@@ -25,6 +25,9 @@ class Svenja(Task):
         Setting("top_speed", "number", 0.45, "Up to this speed the reward for walking forward rises", 0.1, 1, unit="m/s", live=False),
         Setting("smoothing", "number", 0.16, "Her muscles follow a new command within about this time. So quick random changes, which learning needs, do not make her tremble", 0, 1, unit="s", live=False),
         Setting("joint_speed", "number", 0.5, "How fast her joints can turn. An ant swings a leg forward faster than it pushes the leg back; with slow joints both take the same time, and the feet are on the ground too little", 0.1, 5, unit="rad/s", live=False),
+        Setting("control", "choice", "angle", "What a command to a joint means. angle: where it shall turn; it goes there with all its strength, whatever the load. torque: how hard it pushes, so it gives way to a larger load, like a muscle. For torque, YARS must have its torque control corrected", choices=("angle", "torque"), live=False),
+        Setting("stiffness", "number", 0.05, "Only for torque: how hard the starting gait pulls a joint to its place, as a share of the full strength for each degree", 0.001, 1, unit="1/degree", live=False),
+        Setting("strength", "number", 1.0, "How strong her muscles are, compared with the robot file", 0.05, 5, live=False),
         Setting("gait_kind", "choice", "simple", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
@@ -107,11 +110,21 @@ class Svenja(Task):
     ankle = (-0.46, 0.23, -0.04)
     early = -0.01  # by how much of a round the lift comes before the hip swings forward
 
+    def set_up(self) -> None:
+        if self.control == "torque":  # a push that must end in time needs to know how fast the joint already turns
+            self.observe = (*self.observe[:1], Rate("sensor *", 60), *self.observe[1:])
+
     def build(self, robot: dict) -> None:
         for joint in robot["actuators"]:
             for motor in joint.get("rotational", {"": joint}).values():
                 if "velocity_max" in motor:
                     motor["velocity_max"] = self.joint_speed
+                    motor["force_max"] *= self.strength
+                    if self.control == "torque":
+                        motor["type"] = "force"
+                        if joint["#tag"] == "hinge":  # in YARS a positive torque makes the angle of a hinge smaller
+                            m = motor["mapping"]
+                            m["min"], m["max"] = m["max"], m["min"]
 
     def prepare(self) -> None:
         self._x, self._y, self._z = self.find("xyz position main *")
@@ -124,14 +137,17 @@ class Svenja(Task):
         self._joints = self.find("sensor *")
         names = [v.name for v in self._motor_values]
         self._motors = [[names.index(f"{f} {j}") for f in FEET] for j in ("Fe-Ma 2", "Fe-Ma 1", "Fe-Ti", "Ti-Ta")]
+        joints = np.array([self.find(f"sensor {n}")[0] for n in names])
+        half = [abs(self._sensor_values[j].real_high - self._sensor_values[j].real_low) / 2 for j in joints]
+        self._own_joints, self._pull = joints, self.stiffness * np.array(half)
         self._share = 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
         self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second)
 
     def begin(self) -> None:
         self.phase = self.rng.random()
-        pose = np.clip(self.teacher() + self.rng.normal(0, self.start_noise, len(self._motor_values)), -1, 1)
+        pose = np.clip(self._gait() + self.rng.normal(0, self.start_noise, len(self._motor_values)), -1, 1)
         for _ in range(40):  # she is dropped from a little above the ground and takes her pose
-            self.drive(pose)
+            self.drive(self._towards(pose))
         self.half_way = self.commands
         s = self.sensors
         self.gait.begin(s[self._y], *self._feet())
@@ -348,6 +364,14 @@ class Svenja(Task):
 
     def teacher(self) -> np.ndarray:
         """Two groups of three legs take turns."""
+        return self._towards(self._gait())
+
+    def _towards(self, pose: np.ndarray) -> np.ndarray:
+        """The commands that bring the joints to these places. As torques: the further away, the harder, like a spring."""
+        return pose if self.control == "angle" else np.clip(self._pull * (pose - self.sensors[self._own_joints]), -1, 1)
+
+    def _gait(self) -> np.ndarray:
+        """Where the starting gait wants the joints now, -1..1 of the range of each."""
         out = np.zeros(len(self._motor_values))
         if self.gait_kind in self.paths:
             for i in range(6):

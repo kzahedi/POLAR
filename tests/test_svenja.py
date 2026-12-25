@@ -81,6 +81,46 @@ def test_describes_herself_without_yars(monkeypatch):
     assert info.actions[0].unit == "degrees" and (info.actions[1].low, info.actions[1].high) == (-45, 35)
 
 
+def test_with_torques_she_feels_how_fast_her_joints_turn():
+    plain, info = describe(load_task("svenja")), describe(load_task("svenja"), {"control": "torque"})
+    assert all((a.low, a.high, a.unit) == (-100, 100, "percent") for a in info.actions) and [a.name for a in info.actions] == [a.name for a in plain.actions]
+    speeds = [o for o in info.observations if o.name not in {p.name for p in plain.observations}]
+    assert len(speeds) == 24 and all(o.name.startswith("speed ") and o.unit == "degrees/s" for o in speeds)
+    # Up is the same direction as for the angle: the front right hip turns to and fro from 45 to -35 degrees.
+    assert next((o.low, o.high) for o in speeds if o.name == "speed front right Fe-Ma 2") == (60, -60)
+    mirror = find_mirror(info)
+    assert not isinstance(mirror, str)
+    x = torch.randn(3, len(info.observations))
+    assert torch.allclose(mirror.observations(mirror.observations(x)), x)
+
+
+@pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
+def test_a_torque_moves_its_joint_and_gives_way_to_her_weight():
+    env = make_env(load_task("svenja"), {"control": "torque", "stiffness": 0.2, "smoothing": 0.04, "joint_speed": 1, "start_noise": 0})
+    t = env.task
+    try:
+        for k in range(24):
+            moved = []
+            for push in (0.15, -0.15):
+                before = t._yars.reset()
+                commands = np.zeros(24)
+                commands[k] = push
+                for _ in range(5):
+                    after = t._yars.step(commands)
+                moved.append((after - before)[t._own_joints])
+            assert moved[0][k] > 0.01 > -0.01 > moved[1][k], t._motor_values[k].name
+            assert np.abs(np.delete(moved[0], k)).max() < 0.02, "only the joint that is pushed moves"
+        env.reset(4)
+        for _ in range(100):
+            env.step(env.teacher())
+        assert t.z > 0.8
+        for _ in range(100):
+            env.step(np.zeros(24))
+        assert t.z < 0.5, "without torque she sinks to the ground"
+    finally:
+        env.close()
+
+
 @pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
 @pytest.mark.parametrize("kind", ["simple", "calculated"])
 def test_walks_with_the_starting_gait(kind):
