@@ -13,6 +13,7 @@ FEET = ("front left", "front right", "centre left", "centre right", "rear left",
 TRIPODS = ((0, 3, 4), (1, 2, 5))  # the legs that move together
 WARM = 2.0  # s; the start from standing does not count
 STEADY = 0.06  # s; a foot that touches or leaves the ground for a shorter time only trembles
+ON_GROUND = 0.02  # m; a foot that touches something higher up touches another leg. One that stands is at most 6 mm above the ground
 STANDS = 0.1  # s; a foot has landed only if it was in the air for longer, and it stands only after that time
 
 
@@ -42,7 +43,8 @@ def turned(degrees: np.ndarray) -> np.ndarray:
 class Gait:
     """Follows one episode, step by step."""
 
-    def __init__(self, meshes: Path, steps_per_second: float):
+    def __init__(self, meshes: Path, steps_per_second: float, legs_collide: bool = False):
+        self.legs_collide = legs_collide
         shapes = [corners(meshes / f"Tarsus_{pair}_{side}.ply") for pair in "FCR" for side in "LR"]
         self.rate = steps_per_second
         most = max(map(len, shapes))
@@ -51,6 +53,8 @@ class Gait:
     def begin(self, y: float, contact: list[bool], places: np.ndarray, turns: np.ndarray) -> None:
         self.y = y
         self.steps = self.counted = 0
+        self._touch(places, turned(turns))
+        contact = self._on_ground(contact)
         self.down = list(contact)
         self.since, self.landed, self.landed_at, self.high = [-1.0] * 6, [0.0] * 6, [0.0] * 6, [0.0] * 6
         self.on_ground = [0] * 6
@@ -64,7 +68,6 @@ class Gait:
         self.all, self.any, self.strength, self.swings = [0, 0], [0, 0], [0.0, 0.0], [0, 0]
         self.y_warm = y
         self.now = contact
-        self._touch(places, turned(turns))
         self.slide = np.zeros(6)  # m/s, how fast the lowest point of each foot moves over the ground now
 
     def _touch(self, places: np.ndarray, matrices: np.ndarray) -> None:
@@ -75,10 +78,14 @@ class Gait:
         world = np.matmul(matrices, self.point[:, :, None])[:, :, 0] + places
         self.at, self.bottom = world[:, :2], world[:, 2]
 
+    def _on_ground(self, contact: list[bool]) -> list[bool]:
+        """If legs can touch each other, only contacts near the ground count."""
+        return [c and h < ON_GROUND for c, h in zip(contact, self.bottom.tolist())] if self.legs_collide else contact
+
     def step(self, y: float, contact: list[bool], places: np.ndarray, turns: np.ndarray) -> None:
         """One step: how far the body has come, which feet touch the ground, where they are and how they are turned."""
         self.steps += 1
-        t, self.y, self.now = self.steps / self.rate, y, contact
+        t, self.y = self.steps / self.rate, y
         counts = t > WARM
         if counts:
             if not self.counted:
@@ -89,6 +96,7 @@ class Gait:
         moved = (np.matmul(matrices[:, :2], self.point[:, :, None])[:, :, 0] + places[:, :2] - self.at).tolist()
         slide = [hypot(a, b) * self.rate for a, b in moved]
         self._touch(places, matrices)
+        self.now = contact = self._on_ground(contact)
         bottom, against = self.bottom.tolist(), max(0.1, self.speed())
         sliding = standing = 0
         for i, now in enumerate(contact):

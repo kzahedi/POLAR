@@ -18,6 +18,7 @@ SWINGS = {
     # together for 0.7 to 0.85 of the time in which any of them does. Wahl, Pfeffer and Wittlinger 2015.
     "one after the other": ((0.05, 0.46), (0.08, 0.42), (0.02, 0.45)),
 }
+LYING = 0.65  # m; if she lies on the ground, the middle of her body is at most 0.62 m high, walking it is at about 1.05 m
 GROUP = tuple(0 if i in TRIPODS[0] else 1 for i in range(6))  # to which tripod each foot belongs
 
 
@@ -41,6 +42,7 @@ class Svenja(Task):
         Setting("strength", "number", 1.0, "How strong her muscles are, compared with the robot file", 0.05, 5, live=False),
         Setting("gait_kind", "choice", "simple", "The starting gait. calculated: from the geometry of her legs, so that the feet stand still on the ground. low: the same with half the lift. low and quick: also with joints that turn at up to 1 rad/s, for a joint speed of 1. simple: the hips swing to and fro and lift the legs, the feet slide", choices=("calculated", "low", "low and quick", "simple"), live=False),
         Setting("landing", "choice", "together", "What the reward for the tripod asks of the three legs that swing at the same time. together: they land in the same moment. one after the other: as in real ants, the middle leg lands first and lifts last, and it stands longest", choices=tuple(SWINGS)),
+        Setting("legs_collide", "switch", False, "Her legs and body bump into each other, as in a real ant. Without it they pass through each other, and she may learn a walk that no real body can do", live=False),
         Setting("start_noise", "number", 0.1, "How different the starts are: a random change of all joints before she sets off, compared with half their range", 0, 0.5, live=False),
     )
     # Commands reach the joints late and smoothed. Seeing them halves what she cannot foresee of the next movement.
@@ -127,6 +129,8 @@ class Svenja(Task):
             self.observe = (*self.observe[:1], Rate("sensor *", 60), *self.observe[1:])
 
     def build(self, robot: dict) -> None:
+        if self.legs_collide:
+            robot["body"]["selfCollide"] = True
         for joint in robot["actuators"]:
             for motor in joint.get("rotational", {"": joint}).values():
                 if "velocity_max" in motor:
@@ -155,7 +159,7 @@ class Svenja(Task):
         self._own_joints, self._pull = joints, self.stiffness * np.array(half)
         self._push = self.damping * np.radians(half) / self.joint_speed
         self._share = 1 - exp(-2 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
-        self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second)
+        self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second, self.legs_collide)
 
     def begin(self) -> None:
         self.phase = self.rng.random()
@@ -199,7 +203,7 @@ class Svenja(Task):
         angles = self.sensors[self._joints]
         self.jerk = float(np.abs(angles - 2 * self.angles + self.before).mean()) * self.steps_per_second
         self.before, self.angles = self.angles, angles
-        self.touched += bool(self.sensors[self._body].any())
+        self.touched += bool(self.sensors[self._body].any()) and (self.z < LYING or not self.legs_collide)  # a leg against her body is no fall
 
     # ---- What she feels besides joints, feet and clock
 

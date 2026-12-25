@@ -52,6 +52,38 @@ def test_the_order_of_the_feet():
     assert np.isnan(walk(seconds=1).after_middle(0)), "nothing can be said about a walk without steps"
 
 
+def test_a_foot_against_another_leg_does_not_stand():
+    for collide, stands in ((False, True), (True, False)):
+        g = Gait(HERE / "meshes", 50, collide)
+        places = np.zeros((6, 3))
+        places[:, 2] = -np.array([s[:, 2].min() for s in g.shapes])
+        places[0, 2] += 0.3  # in the air, but it touches something
+        g.begin(0.0, [True] * 6, places, np.zeros((6, 3)))
+        assert g.now[0] == stands and all(g.now[1:])
+        g.step(0.01, [True] * 6, places, np.zeros((6, 3)))
+        assert g.now[0] == stands and all(g.now[1:])
+
+
+@pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
+def test_legs_that_collide_stop_each_other():
+    """The left front leg is pushed back and the left middle leg forward, so that they meet."""
+    found = []
+    for collide in (False, True):
+        env = make_env(load_task("svenja"), {"legs_collide": collide, "start_noise": 0.0, "joint_speed": 2.0})
+        try:
+            env.reset(1)
+            names, pose = [v.name for v in env.task._motor_values], np.zeros(24)
+            for motor, way in (("front left Fe-Ma 1", -1), ("front left Fe-Ma 2", -1), ("centre left Fe-Ma 1", -1), ("centre left Fe-Ma 2", 1)):
+                pose[names.index(motor)] = way
+            for _ in range(75):
+                env.step(pose)
+            places = env.task.sensors[env.task._places].reshape(6, 3)
+            found.append(places[0] - places[2])
+        finally:
+            env.close()
+    assert np.abs(found[0] - found[1]).max() > 0.2, found
+
+
 def test_sliding_is_compared_with_the_real_speed():
     for speed in (0.3, 0.9):  # also above the 0.5 m/s where the older measure stopped
         g = walk(slide=0.4, speed=speed)
@@ -261,4 +293,4 @@ def test_only_high_feet_cost():
 def test_runs_from_before_damping_keep_their_joints():
     """Their settings do not name it, so its standard value must leave everything as it was."""
     standard = {s.name: s.standard for s in load_task("svenja").settings}
-    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle" and standard["landing"] == "together"
+    assert standard["damping"] == 0 and standard["lower_strength"] == 1 and standard["control"] == "angle" and standard["legs_collide"] is False and standard["landing"] == "together"
