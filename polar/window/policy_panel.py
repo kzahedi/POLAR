@@ -276,7 +276,7 @@ class PolicyPanel(QWidget):
         share = 0.002 * 500 ** (self.share.value() / 100)
         self.network.set_share(share)
         shown, all_ = self.network.shown(), sum(w.size for w in self.network.weights)
-        self.share_text.setText(f"All {all_:,} connections" if share >= 0.999 else f"The strongest {share:.1%} of each layer, {shown:,} of {all_:,} connections")
+        self.share_text.setText(f"All {all_:,} connections" if share >= 0.999 else f"The strongest {share:.1%} of each large layer, {shown:,} of {all_:,} connections")
 
     def _details(self) -> None:
         layer, i = self.network.choice

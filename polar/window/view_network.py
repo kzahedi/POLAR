@@ -1,7 +1,8 @@
 """The structure of a network: observations and joints by name, neurons in between, connections by sign and size.
 
 Thousands of connections at once are unreadable. So only the strongest of each layer are drawn (a slider says how
-many), the neurons are placed next to what they listen to, and a click shows all connections of one neuron.
+many), the neurons are placed next to what they listen to, and a click shows all connections of one neuron. A layer
+with few connections is drawn whole: of the 64 to the output of a critic only two were left, as if it used no others.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import QToolTip, QWidget
 from . import theme
 from .view_parts import SMALL, colour, font, groups, number, text_width
 
+FEW = 100  # connections of a layer that can all be drawn
 HEAD, FOOT, GROUP_GAP, BAR = 30, 8, 7, 44  # BAR: room for a bar, or for the value of a connection
 
 _t = np.linspace(0, 1, 15)
@@ -165,7 +167,7 @@ class NetworkView(QWidget):
     # Drawing
 
     def _count(self, w: np.ndarray) -> int:
-        return int(np.count_nonzero(w)) if self.share >= 1 else min(max(int(round(w.size * self.share)), 1), int(np.count_nonzero(w)))
+        return int(np.count_nonzero(w)) if self.share >= 1 or w.size <= FEW else min(max(int(round(w.size * self.share)), 1), int(np.count_nonzero(w)))
 
     def _line(self, p: QPainter, k: int, i: int, j: int, size: float, positive: bool, full: float = 1.0) -> None:
         a, b = self._at[k], self._at[k + 1]

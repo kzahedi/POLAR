@@ -190,6 +190,13 @@ def test_policy_panel_network(app, walking):
     p.share.setValue(100)
     p._share()
     assert p.network.shown() == np.count_nonzero(w) + sum(np.count_nonzero(x) for x, _ in p.policy.layers()[1:])
+    p.share.setValue(43)
+    p.net.group.buttons()[1].setChecked(True)  # all neurons that the critic listens to are seen, not only the two strongest
+    p._share()
+    last = p.policy.critic_layers()[-1][0]
+    assert p.network.weights[-1].shape == last.shape and len(p.network._strongest(len(p.network.weights) - 1)) == np.count_nonzero(last) == 64
+    assert len(p.network._strongest(0)) < 0.05 * p.network.weights[0].size
+    p.net.group.buttons()[0].setChecked(True)
     p.against.setCurrentText("Update 60")
     assert "Shown is the change" in p.about.text()
     for k in (1, 2):
