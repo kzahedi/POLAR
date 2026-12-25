@@ -160,3 +160,21 @@ def test_fast():
         p.act(o, -1, r, True)
         times.append(time.perf_counter() - began)
     assert np.median(times) < 0.00005
+
+
+def test_exploration_with_memory(tmp_path):
+    """Each command is spread as before, but neighbouring steps are alike. Forgetting starts anew, and files keep it."""
+    make = lambda memory: Policy("gaussian", ["a", "b"], ["x", "y"], layers=[(np.zeros((2, 2)), np.zeros(2))], spread=[0.1, 0.3], memory=memory)
+    p, rng = make(0.8), np.random.default_rng(1)
+    said = [p.act(np.zeros(2), -1, rng) for _ in range(40_000)]
+    a = np.array([x[0] for x in said])
+    assert a.std(0) == pytest.approx([0.1, 0.3], rel=0.05)
+    assert np.corrcoef(a[1:, 0], a[:-1, 0])[0, 1] == pytest.approx(0.8, abs=0.02)
+    assert abs(np.corrcoef(a[:, 0], a[:, 1])[0, 1]) < 0.05
+    z = a[7] / [0.1, 0.3]
+    assert said[7][1] == pytest.approx(-0.5 * z @ z - np.log([0.1, 0.3]).sum() - np.log(2 * np.pi), abs=1e-4)
+    p.save(tmp_path / "p.npz")
+    assert Policy.load(tmp_path / "p.npz").memory == 0.8
+    p.forget()
+    first = [q.act(np.zeros(2), -1, np.random.default_rng(3))[0].tolist() for q in (p, make(0.0))]
+    assert first[0] == first[1]

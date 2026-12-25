@@ -68,6 +68,8 @@ class Actor:
         began = time.perf_counter()
         self.policy = w.policy or self.policy
         rng = np.random.default_rng(w.seed)
+        if forget := getattr(self.policy, "forget", None):
+            forget()  # a piece depends on its number only, not on who did the one before
         if w.teacher != self.by_teacher:
             self.observation, self.by_teacher = None, w.teacher
         rows, episodes = [], []

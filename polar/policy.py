@@ -16,7 +16,7 @@ LIMIT = 10.0  # normalised observations are cut off here
 HALF_LOG_2PI = 0.5 * math.log(2 * math.pi)
 NAMES = ("observation_names", "action_names", "state_names")
 NUMBERS = ("spread", "mean_seen", "spread_seen", "q_values", "seen")
-PLAIN = ("kind", "version", "activation", "critic_activation", "critic_sees_action", "value_mean", "value_spread", "temperature", "random")
+PLAIN = ("kind", "version", "activation", "critic_activation", "critic_sees_action", "value_mean", "value_spread", "temperature", "random", "memory")
 
 
 def _layers(layers: Iterable) -> list[Layer]:
@@ -37,17 +37,21 @@ class Policy:
     - "categorical": one output for each possible action, turned into probabilities.
     - "table": values Q(s, a), turned into probabilities p(a|s) by softmax with `temperature`.
 
+    With `memory` (0 to below 1) the exploration of a "gaussian" policy stays similar from step to step: each command is
+    still spread in the same way, but chance pushes in one direction for a while. `forget` starts it anew.
+
     The network sees (observation - mean_seen) / spread_seen. `exploration` makes the spread larger or smaller.
     """
 
     def __init__(self, kind: str, observation_names: Sequence[str], action_names: Sequence[str], state_names: Sequence[str] = (), version: int = 0,
                  layers: Iterable = (), activation: str = "tanh", spread=None, spread_head: Layer | None = None, mean_seen=None, spread_seen=None,
                  critic: Iterable = (), critic_activation: str = "tanh", critic_sees_action: bool = False, value_mean: float = 0.0, value_spread: float = 1.0,
-                 q_values=None, seen=None, temperature: float = 1.0, random: bool = False):
+                 q_values=None, seen=None, temperature: float = 1.0, random: bool = False, memory: float = 0.0):
         self.kind, self.version, self.activation, self.critic_activation = kind, int(version), activation, critic_activation
         self.observation_names, self.action_names, self.state_names = list(observation_names), list(action_names), list(state_names)
         self.critic_sees_action, self.value_mean, self.value_spread = bool(critic_sees_action), float(value_mean), float(value_spread)
         self.temperature, self.random, self.exploration = float(temperature), bool(random), 1.0
+        self.memory, self._last_z = float(memory), None
         o, a = len(self.observation_names), len(self.action_names)
         self._net, self._critic = _layers(layers), _layers(critic)
         self._spread_head = _layers([spread_head])[0] if spread_head is not None else None
@@ -103,6 +107,9 @@ class Policy:
         w, b = self._spread_head
         return np.exp(np.clip(last_hidden.dot(w) + b, -5, 2))
 
+    def forget(self) -> None:
+        self._last_z = None
+
     def act(self, observation: np.ndarray, state: int = -1, rng: np.random.Generator | None = None, explore: bool = True) -> tuple[np.ndarray | int, float]:
         """The action, and the logarithm of its probability (density) when exploring. Without exploring: the mean, or the most probable action.
 
@@ -132,6 +139,10 @@ class Policy:
         if not explore:
             return mean, float(-np.log(spread).sum() - HALF_LOG_2PI * len(mean))
         z = rng.standard_normal(len(mean), np.float32)
+        if self.memory > 0:
+            if self._last_z is not None:
+                z = self.memory * self._last_z + math.sqrt(1 - self.memory**2) * z
+            self._last_z = z = z.astype(np.float32, copy=False)
         action = mean + spread * z
         if self.kind == "squashed":
             action = np.clip(action, -1, 1)

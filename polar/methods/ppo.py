@@ -63,6 +63,7 @@ class PPO(Method):
                 Setting("spread_start", "number", 0.5 if few else 0.2, "Exploration at the start: standard deviation of the commands, whose range is -1 to 1. With many joints small values are enough, because all of them move at once.", 0.001, 2.0, live=False, group="Exploration"),
                 Setting("spread_after_teacher", "number", 0.2 if few else 0.1, "Exploration after copying the starting gait. Too much, and the noise destroys the gait before anything is learned.", 0.001, 2.0, live=False, group="Exploration"),
                 Setting("spread_lowest", "number", 0.05, "Exploration never becomes smaller than this. Raise it during a run if the return stands still.", 0.001, 2.0, group="Exploration"),
+                Setting("spread_memory", "number", 0.0, "How long chance pushes a joint in the same direction. At 0 it is new in every step, and a robot with slow or smoothed joints hardly moves by it. A few hundredths of a second already try out whole movements.", 0.0, 1.0, unit="s", group="Exploration"),
             ]
         if isinstance(find_mirror(info), Mirror):
             found.append(Setting("symmetric", "switch", info.mirrored is not None, "Left and right share their weights: a mirrored situation, half a step later, gets the mirrored commands. Half as many weights to learn, and every step teaches both sides. Switch it off if the robot shall limp, turn, or is not the same on both sides.", live=False, group="Networks"))
@@ -138,7 +139,8 @@ class PPO(Method):
         return Policy("categorical" if info.discrete else "gaussian", [c.name for c in info.observations], [c.name for c in info.actions], info.states, self.version,
                       layers=numbers(self.actor), activation=self.settings["activation"], spread=None if info.discrete else self.log_spread.detach().exp().numpy().copy(),
                       mean_seen=self.seen.mean_used.numpy().copy(), spread_seen=self.seen.spread_used.numpy().copy(),
-                      critic=numbers(self.critic), critic_activation=self.settings["activation"], value_mean=self.value_mean, value_spread=self.value_spread)
+                      critic=numbers(self.critic), critic_activation=self.settings["activation"], value_mean=self.value_mean, value_spread=self.value_spread,
+                      memory=math.exp(-1 / (info.steps_per_second * s)) if (s := self.settings.get("spread_memory", 0.0)) > 0 else 0.0)
 
     def _both_sides(self, observations: torch.Tensor) -> torch.Tensor:
         """With the mirrored ones, so that mean and spread are the same on both sides."""
