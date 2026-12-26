@@ -303,6 +303,19 @@ def test_swinging_to_and_fro_costs():
     assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "swinging body").on, "a run asks for it, it is not a standard"
 
 
+def test_effort_is_what_the_joints_push_with():
+    task = load_task("svenja")({"control": "torque", "lower_strength": 10.0})
+    task.prepare()
+    full = (1500 + 15000) / 2  # half of the joints are hips, the others knees and ankles
+    given_way = np.radians(0.5) * task.steps_per_second * task.damping / task.joint_speed  # 0.5 degrees in a step
+    for command, degrees, share in ((0, 0, 0.02), (1, 0, 1), (-0.5, 0, 0.5), (0, 0.5, given_way), (given_way, 0.5, 0.02)):
+        task.commands = np.full(len(task._motor_values), float(command))
+        task.torque = task._average_torque(np.full(len(task._joints), float(degrees)))
+        assert task.torque == pytest.approx(share * full)
+        assert task.effort() == pytest.approx(min(1, share * full / 3000))
+    assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "effort").on, "a run asks for it, it is not a standard"
+
+
 def test_rolling_from_side_to_side_costs():
     task = load_task("svenja")({})
     task.tilt, task.pitch, said = (0.0, 2.0), 30.0, []

@@ -158,6 +158,9 @@ class Svenja(Task):
         half = [abs(self._sensor_values[j].real_high - self._sensor_values[j].real_low) / 2 for j in joints]
         self._own_joints, self._pull = joints, self.stiffness * np.array(half)
         self._push = self.damping * np.radians(half) / self.joint_speed
+        # What each joint can push with, in N m. YARS multiplies the strength of hinges, her knees and ankles, by the physics steps per second.
+        self._strengths = np.array([1500 * self.strength * (self.lower_strength if n.endswith(("Fe-Ti", "Ti-Ta")) else 1) for n in names])
+        self._places_of_joints = np.array([self._joints.tolist().index(j) for j in joints])
         self._share = self._smoothing()
         self.gait = Gait(self.robot_file().parent / "meshes", self.steps_per_second, self.legs_collide)
 
@@ -170,6 +173,7 @@ class Svenja(Task):
         s = self.sensors
         self.gait.begin(s[self._y], *self._feet())
         self.x0, self.y0 = s[self._x], s[self._y]
+        self.torque = 0.0  # N m, the average of all joints. With control by angle it is not known
         self.pace = self.aside = 0.0  # m/s forward and sideways, without the quick ups and downs
         self.touched = 0
         self.ways: list[float] = []  # her direction in each step
@@ -205,6 +209,12 @@ class Svenja(Task):
         self.pitch, self.roll, self.yaw = s[self._pitch], s[self._roll], s[self._yaw]
         self.vx, self.vy, self.vz = s[self._speeds].tolist()
 
+    def _average_torque(self, turned: np.ndarray) -> float:
+        """What a joint pushes with at most, on average, in N m, if the joints turned so many degrees in this step."""
+        speeds = np.radians(turned[self._places_of_joints]) * self.steps_per_second
+        shares = np.clip(np.abs(self.commands - self.damping / self.joint_speed * speeds), 0.02, 1)
+        return float((shares * self._strengths).mean())
+
     def after_step(self) -> None:
         self.tilt, way = (self.pitch, self.roll), self.yaw
         self._read()
@@ -216,6 +226,8 @@ class Svenja(Task):
         self.aside += 0.04 * (self.vx - self.aside)
         angles = self.sensors[self._joints]
         self.jerk = float(np.abs(angles - 2 * self.angles + self.before).mean()) * self.steps_per_second
+        if self.control == "torque":
+            self.torque = self._average_torque(angles - self.angles)
         self.before, self.angles = self.angles, angles
         self.touched += bool(self.sensors[self._body].any()) and (self.z < LYING or not self.legs_collide)  # a leg against her body is no fall
 
@@ -313,6 +325,11 @@ class Svenja(Task):
     def rolling_body(self) -> float:
         """How fast she tilts from side to side."""
         return min(1.0, abs(self.roll - self.tilt[1]) * self.steps_per_second / 25)
+
+    @reward(-0.5, on=False)
+    def effort(self) -> float:
+        """How hard her joints push, on average: 1 at 3000 N m. Legs that push against each other cost strength and bring nothing. Only for control by torque."""
+        return min(1.0, self.torque / 3000)
 
     @reward(-0.5)
     def jerky_joints(self) -> float:
