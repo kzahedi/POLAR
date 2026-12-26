@@ -4,7 +4,9 @@
 
 ![The Learn tab: return, reward terms, measures of the walk, and the numbers of the policy and the critic](doc/pictures/learn.png)
 
-The first robot is Svenja, a simulated ant with six legs and 24 joints. She starts by copying a simple tripod rhythm and learns to walk like an ant: long, even steps, and feet that do not slide.
+The first robot is Svenja, a simulated ant with six legs and 24 joints. She learns to walk like an ant: long, even steps, and feet that hold the ground. The [tutorial](doc/tutorial.md) shows how she gets there from a network of random numbers, in four lessons.
+
+![Svenja after four lessons](doc/pictures/walk.gif)
 
 ## What it can do
 
@@ -28,7 +30,7 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She star
 - **Tidy up:** a right click on a run archives, renames or deletes it, gives it a note or a star, or frees up space.
 - **MCP:** Claude and other assistants can use everything the window can.
 
-![The Policy tab: one neuron of the critic with everything it listens to](doc/pictures/policy.png)
+![The Policy tab: the network that lets Svenja walk, with its strongest connections](doc/pictures/policy.png)
 
 ## Start
 
@@ -95,6 +97,8 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 .venv/bin/polar new svenja --method PPO --simulators 2 --start
 ```
 
+So she begins by copying a calculated walk and improves it. How she learns to walk without it is in the [tutorial](doc/tutorial.md).
+
 ### Decisions, physics steps and solver iterations
 
 Three numbers say how finely a robot is simulated, each one within the one before. For Svenja:
@@ -143,6 +147,8 @@ If a robot has learned in several runs, each beginning with the policy of the on
 ```
 
 In the Video tab choose "walk, all runs" above the learning curve.
+
+![The Video tab with the learning curve of four lessons and a preview](doc/pictures/video.png)
 
 The views are `front`, `side`, `top` and `low`, which goes once round the robot in each part of the video, however long it is.
 
@@ -208,6 +214,7 @@ If the window is open, everything goes through it, so you see what happens. Ever
 
 ## More
 
+- [doc/tutorial.md](doc/tutorial.md): Svenja learns to walk from nothing, step by step
 - [doc/design.md](doc/design.md): what POLAR is for, and why it is built this way
 - [doc/architecture.md](doc/architecture.md): the parts and how they fit together, for a new method or a new panel
 - Tests: `.venv/bin/pip install -e ".[test]"`, then `.venv/bin/python -m pytest`

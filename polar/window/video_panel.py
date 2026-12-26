@@ -232,6 +232,7 @@ class VideoPanel(QWidget):
 
         self.clock = QTimer(self, interval=1000)
         self.clock.timeout.connect(self._ask)
+        self.clock.timeout.connect(self._refresh_story)
         self.clock.start()
 
     # What the window calls
@@ -250,14 +251,21 @@ class VideoPanel(QWidget):
         if not about:
             return
         self.known[run.folder] = run
-        self.words.setPlaceholderText(f"{run.name} learns to walk")
         self._names([run.name])
         self._read_names()
         self._show_source(run)
         self._show_parts()
 
     def refresh(self) -> None:
-        if self.source and (self.source is self.run or isinstance(self.source, Together)) and time.monotonic() - self.drawn > AGAIN:
+        if self.source is self.run and self.run and time.monotonic() - self.drawn > AGAIN:
+            self._work_out(self.source)
+
+    def _refresh_story(self) -> None:
+        """The window only reads on in the chosen run, but another one of the story may be the one that learns."""
+        if isinstance(self.source, Together) and self.isVisible() and time.monotonic() - self.drawn > AGAIN:
+            for run in self.source.runs.values():
+                if run is not self.run:
+                    run.refresh()
             self._work_out(self.source)
 
     def showEvent(self, event) -> None:
@@ -320,6 +328,7 @@ class VideoPanel(QWidget):
     def _show_source(self, run: RunData | Together) -> None:
         new = run is not self.source
         self.source = run
+        self.words.setPlaceholderText(self._title())
         self.of.blockSignals(True)
         self.of.setCurrentText(run.name)
         self.of.blockSignals(False)
@@ -520,10 +529,13 @@ class VideoPanel(QWidget):
 
             self.name.setPlaceholderText(usual_name(self.run.name, [(p["run"].name, p["policy"]) for p in self.parts]) if n else "")
 
+    def _title(self) -> str:
+        return f"{self.source.group if isinstance(self.source, Together) else self.run.name} learns to walk"
+
     def _given(self, parts: list[dict]) -> dict[str, Any]:
         views = [VIEWS[b.currentText()] for b in self.views[: 3 if self.kind.value == "3" else 1]]
         value = lambda field, usual: usual if (v := field.read()[0]) is None else v
-        return {"run": str(self.run.folder), "parts": [p | {"run": str(p["run"])} for p in parts], "views": views, "title": self.words.text().strip(),
+        return {"run": str(self.run.folder), "parts": [p | {"run": str(p["run"])} for p in parts], "views": views, "title": self.words.text().strip() or self._title(),
                 "seconds": value(self.seconds, 12.0), "slow": value(self.slow, 1.0), "fps": value(self.fps, 25)}
 
     def _allow(self) -> None:

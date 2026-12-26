@@ -221,3 +221,9 @@ def test_runs_that_go_on_from_each_other_share_one_curve(panel, app, tmp_path):
     panel._suggest()
     spin(app, lambda: any(p["caption"] == "Lesson 2 of 2" for p in panel.parts))
     assert [p["run"].name for p in panel.parts] == ["lesson-1", "lesson-1", "lesson-2"]
+    assert panel.words.placeholderText() == "lesson learns to walk"
+    fake.update(runs / "lesson-2", 61, np.random.default_rng(2))
+    panel.run = panel.known[runs / "lesson-1"]  # the last one learns while another one is chosen
+    panel.drawn = -1e9
+    panel._refresh_story()
+    spin(app, lambda: panel.curve[0][-1] == 101)
