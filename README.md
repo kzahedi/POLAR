@@ -131,6 +131,8 @@ This films the policies of these updates and puts next to the robot which feet s
 .venv/bin/polar video svenja-1 "0==Her feet still slide." "100==Now they hold." --views side front top --slow 2
 ```
 
+The views are `front`, `side`, `top` and `low`, which goes once round the robot in each part of the video, however long it is.
+
 It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each view. The file is put in the folder `videos` next to the runs.
 
 The Video tab of the window does the same: click on the learning curve to choose the policies, or let POLAR suggest them, write the words, look at a preview, and go on working while the video is made. Finished videos are listed there too.

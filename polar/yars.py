@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import os
 import queue
 import re
@@ -245,8 +246,10 @@ class Yars:
             alter(whole)  # for a test under other conditions; sensors and motors must stay the same
             if film:
                 whole["yars"].get("screens", {}).get("screen", {}).pop("osd", None)  # no clock in the picture
-            if camera:  # where it stands and what it looks at, both from the robot
+            if camera:  # where it stands and what it looks at, both from the robot, and how many degrees a second it goes round it
                 whole["yars"]["screens"]["screen"]["camera"] = {k: dict(zip("xyz", map(float, v))) for k, v in zip(("position", "lookAt"), camera)}
+            if camera and len(camera) > 2:  # YARS multiplies its speed by a tenth of pi
+                whole["yars"]["screens"].setdefault("cameras", {}).setdefault("orbit", {})["speed"] = camera[2] / (0.1 * math.pi)
             file.write_text(json.dumps(_resolve(whole, robot.parent)))
             home = path.parent.parent if path.parent.name == "bin" else path.parent
             command = [str(path), "--xml", str(file)]

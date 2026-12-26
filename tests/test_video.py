@@ -194,3 +194,10 @@ def test_sliding_is_a_number_only_for_who_walked(part, monkeypatch, measures, sh
     drawing.begin(part)
     drawing.frame(3)
     assert ("30 cm per metre" in written) is shown
+
+
+def test_the_low_view_goes_round_once_however_long_the_film_is():
+    from polar import video
+
+    assert [video.camera("low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(360)] * 3
+    assert video.camera("side", 12) == video.VIEWS["side"] and video.camera("front", 12) is None

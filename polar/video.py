@@ -32,7 +32,8 @@ RIGHT, RIGHT_END = 1292, 1852  # the column next to them
 LEGS = ("front left", "centre left", "rear left", "front right", "centre right", "rear right")
 FIRST = ("front left", "centre right", "rear left")  # these three stand together in a tripod gait
 PAST = 8.0  # seconds that the steps go back
-VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((4.0, 3.2, 0.7), (0.0, 0.0, 0.8))}  # front: as the robot file has it
+VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((6.4, 5.2, 2.6), (0.0, 0.0, 0.8))}  # front: as the robot file has it
+ROUND = ("low",)  # these go once round the robot in each film; from high enough to see the ground turn, so nobody thinks that the robot turns
 VIEW_NAMES = {"front": "from the front", "side": "from the side", "top": "from above", "low": "from low down"}
 FEW, BRIEF = 2, 4.0  # pictures for each second of a walk of which only one is wanted, and how long it is at most
 STRONGEST = 260  # connections that are drawn for each layer
@@ -75,6 +76,11 @@ class Wanted:
     explained: str = ""
 
 
+def camera(view: str, seconds: float) -> tuple | None:
+    """Where it stands, what it looks at and, if it goes round the robot, how many degrees in each second of the walk."""
+    return (*VIEWS[view], 360 / seconds) if view in ROUND else VIEWS[view]
+
+
 def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time. `told` hears how much is done, from 0 to 1."""
     from polar.task import load_task, make_env, settings_of
@@ -92,7 +98,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         tell(f"{run.name} is older than some settings of its task, these are as they were then: {new}")
     loan.take()
     try:
-        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=VIEWS[view])
+        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=camera(view, seconds))
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
         made = [_pictures(folder)]  # how many there are at the start and after each step

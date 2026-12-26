@@ -147,3 +147,15 @@ def test_a_missing_program_is_explained(monkeypatch, tmp_path):
     (tmp_path / ".polar").mkdir()
     (tmp_path / ".polar" / "settings.json").write_text(json.dumps({"yars": sys.executable}))
     assert str(find_yars()) == os.path.abspath(sys.executable)
+
+
+def test_a_camera_stands_still_or_goes_round_the_robot(toy):
+    robot, program = toy
+    whole = json.loads(robot.read_text())
+    whole["yars"]["screens"] = {"screen": {}}
+    robot.write_text(json.dumps(whole))
+    for camera, speed in ((((1, 2, 3), (0, 0, 1)), None), (((1, 2, 3), (0, 0, 1), 18.0), 18 / (0.1 * np.pi))):
+        with Yars(robot, program=program, camera=camera) as y:
+            screens = json.loads((y._folder / robot.name).read_text())["yars"]["screens"]
+        assert screens["screen"]["camera"]["position"] == {"x": 1, "y": 2, "z": 3}
+        assert screens.get("cameras", {}).get("orbit", {}).get("speed") == (speed and pytest.approx(speed))
