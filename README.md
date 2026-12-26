@@ -133,6 +133,12 @@ This films the policies of these updates and puts next to the robot which feet s
 .venv/bin/polar video svenja-1 "0==Her feet still slide." "100==Now they hold." --views side front top --slow 2
 ```
 
+If a robot has learned in several runs, each beginning with the policy of the one before, a video can tell the whole story. Take the parts from each run; the updates are then counted from the very first run, and the learning curve shows all of them side by side, each with its own rewards:
+
+```sh
+.venv/bin/polar video lesson-1 0 200 lesson-2:50 lesson-2:500 lesson-3:800 --title "From nothing to walking"
+```
+
 The views are `front`, `side`, `top` and `low`, which goes once round the robot in each part of the video, however long it is.
 
 It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each view. The file is put in the folder `videos` next to the runs.

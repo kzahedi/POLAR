@@ -40,6 +40,16 @@ STRONGEST = 260  # connections that are drawn for each layer
 
 
 @dataclass
+class Stretch:
+    """What one run adds to the learning: a run that began with the policy of another one goes on from there."""
+
+    run: str
+    end: int  # so many of its updates count
+    updates: np.ndarray
+    returns: np.ndarray
+
+
+@dataclass
 class Part:
     """One policy at work: a picture for each moment and what belongs to it."""
 
@@ -64,6 +74,13 @@ class Part:
     view: str = "front"
     small: tuple[Part, ...] = ()  # the same walk from elsewhere
     file: Path = Path()  # a copy of the policy, since "newest" may be another one a moment later
+    story: tuple[Stretch, ...] = ()  # all runs that led here, the first one first, and this one
+
+    @property
+    def before(self) -> int:
+        """Updates in the runs before this one."""
+        names = [s.run for s in self.story]
+        return sum(s.end for s in self.story[: names.index(self.run)]) if self.run in names else 0
 
 
 @dataclass
@@ -130,10 +147,38 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     data = RunData(run)
     before = [line for line in data.metrics if line["update"] <= max(policy.version, 0)]
     updates, returns = curve(data)
-    steps = before[-1]["steps"] if before else 0
+    earlier, walked = lessons(run)
+    steps = walked + (before[-1]["steps"] if before else 0)
+    story = (*earlier, Stretch(run.name, max(int(updates[-1]) if len(updates) else 0, policy.version), updates, returns))
     return Part(run.name, policy.version, [pictures[i] for i in which], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
                 [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of, 1 / rate, measures, ended,
-                updates, returns, steps / rate / 3600, policy.version == 0 and copies(config, about), slow=physics / fps / every, view=view, file=copy)
+                updates, returns, steps / rate / 3600, policy.version == 0 and copies(config, about), slow=physics / fps / every, view=view, file=copy, story=story)
+
+
+def lessons(run: Path) -> tuple[list[Stretch], int]:
+    """The runs from which this one has its first policy, the first one first, and how many steps that policy had learned.
+    Of a run that is gone only the number of updates is known, and nothing of those before it."""
+    found, steps, seen = [], 0, {run.name}
+    while (start := read_json(run / "config.json").get("from")) and start["run"] not in seen:
+        run = run.parent / start["run"]
+        seen.add(run.name)
+        steps += int(start.get("steps") or 0)
+        end, there = int(start.get("update") or 0), (run / "config.json").exists()
+        updates, returns = curve(RunData(run)) if there else (np.zeros(0), np.zeros(0))
+        found.append(Stretch(run.name, end, updates[updates <= end], returns[updates <= end]))
+        if not there:
+            break
+    return found[::-1], steps
+
+
+def join(parts: list[Part]) -> None:
+    """A part from an early run also shows what came after it, if a later part of the video goes on from there."""
+    for part in parts:
+        for story in sorted((other.story for other in parts), key=len, reverse=True):
+            mine = next((i for i, s in enumerate(story) if s.run == part.run), None)
+            if len(story) > len(part.story) and mine is not None and part.version <= story[mine].end:
+                part.story = story
+                break
 
 
 def _file(run: Path, which: str) -> Path:
@@ -147,7 +192,7 @@ def _file(run: Path, which: str) -> Path:
 
 def copies(config: dict, about: dict) -> bool:
     """Whether a run begins as a copy of the starting gait. Older runs do not say how long they copied."""
-    return bool(about.get("has_teacher") and config["method"]["settings"].get("pretrain_steps", 1))
+    return bool(about.get("has_teacher") and not config.get("from") and config["method"]["settings"].get("pretrain_steps", 1))
 
 
 def _pictures(folder: Path) -> int:
@@ -266,7 +311,8 @@ class Drawing:
     def _words(self, p, theme) -> None:
         part = self.part
         self._text(p, 40, 76, self.title, 40, theme.TEXT, bold=True)
-        now = "Before learning" if part.version == 0 else f"After {part.version:,} updates"
+        updates = part.before + part.version
+        now = "Before learning" if updates == 0 else f"After {updates:,} updates"
         if part.caption:
             more = part.caption
         elif part.copied:
@@ -335,21 +381,36 @@ class Drawing:
 
         part, left, right, top, bottom = self.part, RIGHT, RIGHT_END, 778, 888
         self._text(p, left, 752, "Reward while learning", 24, theme.TEXT, bold=True)
-        if len(part.updates) > 1:
-            low, high = min(float(part.returns.min()), 0.0), float(part.returns.max())
-            at = lambda u, r: QPointF(left + (right - left) * u / part.updates[-1], bottom - (bottom - top) * (r - low) / max(high - low, 1e-9))
+        story = part.story if len(part.story) > 1 else (Stretch(part.run, int(part.updates[-1]) if len(part.updates) else 0, part.updates, part.returns),)
+        total, now, begin = max(sum(s.end for s in story), 1), part.before + part.version, 0
+        if len(story) > 1:
+            self._text(p, right, 752, f"{len(story)} lessons, each with its own rewards", 17, theme.MUTED, right=True)
+        if any(len(s.updates) > 1 for s in story):
             p.setPen(QPen(QColor(theme.LINE), 1))
             p.drawLine(QLineF(left, bottom, right, bottom))
-            for shown, colour, wide in ((part.updates >= 0, theme.LINE, 3), (part.updates <= max(part.version, part.updates[0]), theme.ACCENT, 4)):
-                line = QPolygonF([at(u, r) for u, r in zip(part.updates[shown], part.returns[shown])])
-                p.setPen(QPen(QColor(colour), wide, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-                p.drawPolyline(line)
-            k = int(np.argmin(np.abs(part.updates - part.version)))
-            p.setPen(QPen(QColor(theme.BACKGROUND), 3))
-            p.setBrush(QColor(theme.TEXT))
-            p.drawEllipse(at(part.updates[k], part.returns[k]), 9, 9)
+            for number, s in enumerate(story):
+                a, b = left + (right - left) * begin / total, left + (right - left) * (begin + s.end) / total
+                if number:
+                    p.setPen(QPen(QColor(theme.LINE), 1))
+                    p.drawLine(QLineF(a, top - 8, a, bottom))
+                if len(s.updates) > 1:
+                    low, high = min(float(s.returns.min()), 0.0), float(s.returns.max())
+                    at = lambda u, r: QPointF(a + (b - a) * u / max(s.end, 1), bottom - (bottom - top) * (r - low) / max(high - low, 1e-9))
+                    here = s.run == part.run
+                    for shown, colour, wide in ((s.updates >= 0, theme.LINE, 3), (s.updates <= (max(part.version, s.updates[0]) if here else now - begin), theme.ACCENT, 4)):
+                        line = QPolygonF([at(u, r) for u, r in zip(s.updates[shown], s.returns[shown])])
+                        p.setPen(QPen(QColor(colour), wide, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                        p.drawPolyline(line)
+                    if here:
+                        k = int(np.argmin(np.abs(s.updates - part.version)))
+                        dot = at(s.updates[k], s.returns[k])
+                begin += s.end
+            if any(s.run == part.run and len(s.updates) > 1 for s in story):
+                p.setPen(QPen(QColor(theme.BACKGROUND), 3))
+                p.setBrush(QColor(theme.TEXT))
+                p.drawEllipse(dot, 9, 9)
             self._text(p, left, 914, "start", 17, theme.MUTED)
-            self._text(p, right, 914, f"{int(part.updates[-1]):,} updates", 17, theme.MUTED, right=True)
+            self._text(p, right, 914, f"{total:,} updates", 17, theme.MUTED, right=True)
         for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
             steps = part.measures.get("Step length", 1.0) > 0.1  # who falls over on the spot has not slid along a way
             if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping" and steps):  # a short clip has too few whole steps
@@ -362,6 +423,7 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
     """Draws every picture and gives them to ffmpeg."""
     if not (program := shutil.which("ffmpeg")):
         raise Problem("ffmpeg is needed to write a video, and it was not found")
+    join(parts)
     drawing, new = Drawing(title), out.with_name(f".{out.stem}.{os.getpid()}{out.suffix}")
     command = [program, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{WIDTH}x{HEIGHT}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(new)]
     process = subprocess.Popen(command, stdin=subprocess.PIPE)

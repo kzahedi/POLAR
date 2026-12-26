@@ -1,5 +1,6 @@
 """The video export, without YARS: the pictures come from elsewhere."""
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -201,3 +202,39 @@ def test_the_low_view_goes_round_once_however_long_the_film_is():
 
     assert [video.camera("low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(360)] * 3
     assert video.camera("side", 12) == video.VIEWS["side"] and video.camera("front", 12) is None
+
+
+def test_runs_that_go_on_from_each_other_are_one_story(part, tmp_path, monkeypatch):
+    from dataclasses import replace as with_other
+
+    from polar import video
+
+    def run(name, start=None):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "config.json").write_text(json.dumps({"from": start}))
+
+    run("one")
+    run("two", {"run": "one", "update": 200, "steps": 1600})
+    run("three", {"run": "two", "update": 500, "steps": 4000})
+    learned = np.arange(0, 601, 100), np.arange(7.0)
+    monkeypatch.setattr(video, "RunData", lambda folder: folder)
+    monkeypatch.setattr(video, "curve", lambda data: learned)
+    earlier, steps = video.lessons(tmp_path / "three")
+    assert [(s.run, s.end, s.updates[-1]) for s in earlier] == [("one", 200, 200), ("two", 500, 500)] and steps == 5600
+
+    def walk(name, version):
+        return with_other(part, run=name, version=version, updates=learned[0], returns=learned[1], story=(*video.lessons(tmp_path / name)[0], video.Stretch(name, 600, *learned)))
+
+    parts = [walk("one", 0), walk("two", 100), walk("three", 300), walk("one", 400)]
+    video.join(parts)
+    assert [p.before + p.version for p in parts] == [0, 300, 1000, 400]
+    assert [len(p.story) for p in parts] == [3, 3, 3, 1]  # nobody went on from update 400 of the first run
+
+
+def test_of_a_run_that_is_gone_the_updates_still_count(tmp_path):
+    from polar import video
+
+    (tmp_path / "two").mkdir()
+    (tmp_path / "two" / "config.json").write_text(json.dumps({"from": {"run": "gone", "update": 70, "steps": 10}}))
+    earlier, steps = video.lessons(tmp_path / "two")
+    assert [(s.run, s.end, len(s.updates)) for s in earlier] == [("gone", 70, 0)] and steps == 10
