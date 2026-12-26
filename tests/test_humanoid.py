@@ -66,12 +66,12 @@ def test_it_stands_and_is_its_own_mirror_image():
         for mirrored in (False, True):
             env.reset(1)
             env.task.phase = 0.7 if mirrored else 0.2
-            for k in range(6):
-                a = 0.35 * np.sin(2 * np.pi * waves[:, 0] * k / 50 + waves[:, 1]) * k / 6
+            for k in range(10):
+                a = 0.35 * np.sin(2 * np.pi * waves[:, 0] * k / 50 + waves[:, 1]) * k / 20
                 step = env.step(a[m.action_from.numpy()] * m.action_sign.numpy() if mirrored else a)
             seen.append(step.observation)
         image = seen[0][m.observation_from.numpy()]
         assert np.abs(image * m.observation_sign.numpy() - seen[1]).max() < 0.02
-        assert np.abs(image - seen[1]).max() > 0.2, "with wrong signs this test would notice it"
+        assert (np.abs(image - seen[1]) > 0.1).sum() > 10, "with wrong signs this test would notice it"
     finally:
         env.close()
