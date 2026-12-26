@@ -281,7 +281,7 @@ class Plot(QWidget):
         if any(edge is not None for edge in limits):
             bottom = max(low, limits[0]) if limits[0] is not None else low
             top = min(high, limits[1]) if limits[1] is not None else high
-            self.band.setVisible(top > bottom)
+            self.band.setVisible(bool(top > bottom))  # Qt does not take the bool of numpy
             self.band.setRegion((bottom, max(top, bottom)))
         self.cut = cut
 
