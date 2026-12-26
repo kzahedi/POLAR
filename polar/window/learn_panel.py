@@ -20,7 +20,7 @@ SMOOTH = {"Smoothed to fit": 0, "Not smoothed": 1, "Mean of 5 updates": 5, "Mean
 ORDER = ["Reward", "Measures", "Policy", "Critic", "Loss", "Gradients", "Data"]
 ALWAYS = {
     "episode length": ("Reward", "steps", "How long the episodes last. If they get longer, the robot fails less often."),
-    "steps per second": ("Data", "", "All simulators together."),
+    "steps per second": ("Data", "", "Decisions of the policy that all simulators together get through in one second of your time."),
     "simulators": ("Data", "", "How many were working."),
 }
 FIRST = 3  # so many curves of a group are open at first

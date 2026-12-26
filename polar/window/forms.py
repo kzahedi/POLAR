@@ -147,11 +147,11 @@ class SettingRow(QWidget):
 
 
 class SettingsForm(QWidget):
-    """All settings in their groups."""
+    """All settings in their groups. `below`: what is shown under a setting, by its name."""
 
     edited = Signal()
 
-    def __init__(self, settings: list[dict], values: dict[str, Any], begun: bool = False, columns: int = 1):
+    def __init__(self, settings: list[dict], values: dict[str, Any], begun: bool = False, columns: int = 1, below: dict[str, QWidget] | None = None):
         super().__init__()
         self.rows: dict[str, SettingRow] = {}
         groups: dict[str, list[dict]] = {}
@@ -176,6 +176,8 @@ class SettingsForm(QWidget):
                 one.edited.connect(self.edited)
                 self.rows[s["name"]] = one
                 part.addWidget(one)
+                if below and s["name"] in below:
+                    part.addWidget(below[s["name"]])
             lanes[lane].addLayout(part)
         for lane in lanes:
             lane.addStretch(1)

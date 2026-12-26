@@ -6,9 +6,11 @@ import argparse
 import json
 import sys
 
+from polar import rates
+
 
 def main(arguments: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="polar", description="Trains and analyses policies for robots with reinforcement learning. Without a command it opens the window.")
+    parser = argparse.ArgumentParser(prog="polar", description="Trains and analyses policies for robots with reinforcement learning. Without a command it opens the window.", epilog=rates.WORDS)
     commands = parser.add_subparsers(dest="command", metavar="command", title="commands")
     new = commands.add_parser("new", help="make a new run", description="Makes a new run. Everything else can be set later, in the window or over MCP.")
     new.add_argument("task", nargs="?", default="", help='a built-in task such as "pole" or "svenja", or a task file. Not needed with --like')

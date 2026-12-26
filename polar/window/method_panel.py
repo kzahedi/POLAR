@@ -10,11 +10,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QWidget
 
 from polar.rundata import RunData
-from polar.run.changes import option, options as run_options
+from polar.run import changes
 from polar.window import theme, words
 from polar.window.actions import begun
 from polar.window.columns import columns
 from polar.window.forms import NumberEdit, SettingsForm, Sketch, arrow
+from polar.window.rates_box import RatesBox
 from polar.window.widgets import PendingBar, Scroll, Spark, button, clear, column, row, set_state, text
 from polar.window.work import background
 
@@ -145,8 +146,8 @@ class MethodPanel(QWidget):
             left.layout().addWidget(part)
         left.layout().addSpacing(6)
         left.layout().addWidget(self.form)
-        items = run_options(self.run.task)
-        self.options = SettingsForm(items, self._options(), fixed)
+        self.rates = RatesBox()
+        self.options = SettingsForm(changes.options(self.run.task), self._options(), fixed, below={"solver_iterations": self.rates})
         self.options.edited.connect(self._pending)
         left.layout().addWidget(text("This run", "heading"))
         left.layout().addSpacing(6)
@@ -187,7 +188,7 @@ class MethodPanel(QWidget):
         page.addStretch(1)
 
     def _options(self) -> dict:
-        return {o["name"]: option(self.run.config, o["name"]) for o in run_options(self.run.task)}
+        return {o["name"]: changes.option(self.run.config, o["name"]) for o in changes.options(self.run.task)}
 
     def _show_nets(self, policy: list[int], critic: list[int]) -> None:
         clear(self.nets)
@@ -255,6 +256,7 @@ class MethodPanel(QWidget):
     def _pending(self) -> None:
         _, parts, problem = self._loss_changes()
         parts = [arrow(n, *c) for n, c in (self.form.changes() | self.options.changes()).items()] + parts
+        self.rates.follow(self.run.task, self.options, self.form)
         self.bar.show_changes(parts, self.form.problem() or self.options.problem() or problem)
 
     def _discard(self) -> None:
