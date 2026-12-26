@@ -27,6 +27,10 @@ MOVES = (
         ("shoulder pitch", "shoulder forward", 40, False), ("shoulder roll", "shoulder side 2", 20, True), ("elbow", "elbow", 50, False))),
 )
 
+# Where the joints are for an action of 0, in degrees: a little bent, soles level, and it stands like that by itself. Upright, with everything stretched, half of
+# the actions of knee and elbow would press against the end of the joint, where nothing moves and nothing is learned.
+REST = {"hip pitch": -12, "knee": 22, "ankle pitch": -10, "elbow": -30}
+
 
 def spread(values: list) -> float:
     """From the lowest to the highest value, without the outer hundredths; the average if there are several columns."""
@@ -47,6 +51,7 @@ class Humanoid(Task):
         Setting("stiffness", "number", 5.0, "How hard a joint is pulled to where the policy wants it: at 5 it uses its full torque from 1/5 rad, that is 11 degrees, on. Small values let it give way like a leg that is not tense", 0.5, 10, unit="1/rad", live=False),
         Setting("smoothing", "number", 0.03, "The wanted places follow the policy within about this time, so that quick random changes, which learning needs, do not make the robot tremble", 0, 0.5, unit="s", live=False),
         Setting("start_noise", "number", 2.0, "How different the starts are: a random change of all joints before it sets off", 0, 20, unit="degrees", live=False),
+        Setting("bent", "number", 1.0, "How much hips, knees, ankles and elbows are bent if the policy commands nothing. 0: all stretched, then knees and elbows easily stay at the end of their range", 0, 2, live=False, before=0.0),
     )
     observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
                Rate("sensor waist *", 200), *(Rate(f"sensor {s} {j}*", 400) for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")), "contact *", Clock("rhythm"))
@@ -65,6 +70,7 @@ class Humanoid(Task):
         names = [v.name for v in self._motor_values]
         self._moved = np.array([names.index(m) for _, m, _, _ in MOVES])
         self._most = np.array([m for _, _, m, _ in MOVES], float)
+        self._rest = self.bent * np.array([REST.get(n.removeprefix("left ").removeprefix("right "), 0) for n, *_ in MOVES], float)
         self._joints = np.array([self.find(f"sensor {n}")[0] for n in names])
         v = [self._sensor_values[i] for i in self._joints]
         self._degrees = np.array([(x.real_high - x.real_low) / (x.high - x.low) for x in v])
@@ -103,12 +109,12 @@ class Humanoid(Task):
         return np.clip(np.radians(places - self.sensors[self._joints] * self._degrees) * self.stiffness, -1, 1)
 
     def command(self, action: np.ndarray) -> np.ndarray:
-        self.wanted = self.wanted + self._share * (action * self._most - self.wanted)
+        self.wanted = self.wanted + self._share * (self._rest + action * self._most - self.wanted)
         self._all[self._moved] = self.wanted
         return self._pull(self._all)
 
     def explain_commands(self) -> list[str]:
-        return [f"Smoothing. For each action a wanted place is kept, in degrees from the upright stand: wanted = wanted + {self._share:.6g} * (action * most - wanted), with most = {dict((n, m) for n, _, m, _ in MOVES)}. It begins at 0.",
+        return [f"Smoothing. For each action a wanted place is kept, in degrees from the upright stand: wanted = wanted + {self._share:.6g} * (rest + action * most - wanted), with most = {dict((n, m) for n, _, m, _ in MOVES)} and rest = {dict((n, float(r)) for (n, *_), r in zip(MOVES, self._rest) if r)}, all others 0. It begins at rest.",
                 f"Torque. Each motor gets min(1, max(-1, {self.stiffness:g} * (wanted - angle) in radians)) of its full torque. The joints that the policy does not move (neck, wrists, turn of the upper arms) are held at 0 in the same way.",
                 "Damping, inside of the motor: friction 2 in the robot file."]
 
@@ -116,7 +122,7 @@ class Humanoid(Task):
         self.phase = self.rng.random()
         self._all = np.zeros(len(self._motor_values))
         start = np.zeros(len(self._all))
-        start[self._moved] = self.rng.normal(0, self.start_noise, len(MOVES))
+        start[self._moved] = self._rest + self.rng.normal(0, self.start_noise, len(MOVES))
         for _ in range(15):
             self.drive(self._pull(start))
         self.wanted = start[self._moved]
@@ -366,7 +372,7 @@ class Humanoid(Task):
 
     def teacher(self) -> np.ndarray:
         """The movements of a walking person. Nobody balances: played to the robot alone, it falls after a few steps."""
-        return np.clip(self.person(self.smoothing + 0.04) / self._most, -1, 1)
+        return np.clip((self.person(self.smoothing + 0.04) - self._rest) / self._most, -1, 1)
 
     def more_signals(self) -> dict[str, float]:
         out = {f"lowest edge {s} foot": float(b) for s, b in zip(SIDES, self.bottom)}  # m
