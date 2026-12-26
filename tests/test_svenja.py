@@ -303,6 +303,15 @@ def test_swinging_to_and_fro_costs():
     assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "swinging body").on, "a run asks for it, it is not a standard"
 
 
+def test_joints_at_their_stops():
+    task = load_task("svenja")
+    svenja = task.__new__(task)
+    for angles, cost in (([0, 0.5, -0.9, 0.9], 0), ([1, -1, 1, -1], 1), ([1, 0, 0, 0], 0.25), ([-0.95, 0, 0, 0], 0.125), ([1.02, 0, 0, 0], 0.25)):
+        svenja.angles = np.array(angles, dtype=float)
+        assert svenja.joints_at_their_stops() == pytest.approx(cost)
+    assert not next(r for r in describe(task, {}).rewards if r.name == "joints at their stops").on, "a run asks for it, it is not a standard"
+
+
 def test_effort_is_what_the_joints_push_with():
     task = load_task("svenja")({"control": "torque", "lower_strength": 10.0})
     task.prepare()

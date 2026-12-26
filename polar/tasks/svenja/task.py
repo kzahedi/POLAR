@@ -331,6 +331,11 @@ class Svenja(Task):
         """How hard her joints push, on average: 1 at 1000 N m. Legs that push against each other cost strength and bring nothing. Only for control by torque. YARS uses at least 2 % of the full strength for each joint."""
         return min(1.0, self.torque / 1000)
 
+    @reward(-1.0, on=False)
+    def joints_at_their_stops(self) -> float:
+        """How far her joints are in the last tenth of their range, on average: 1 if all are at a stop. An animal hardly uses the ends; a leg that leans on its stops is stretched and cannot push."""
+        return float(np.clip(10 * np.abs(self.angles) - 9, 0, 1).mean())
+
     @reward(-0.5)
     def jerky_joints(self) -> float:
         """Sudden changes of the speed of the joints."""
