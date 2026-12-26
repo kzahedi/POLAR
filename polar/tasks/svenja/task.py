@@ -210,9 +210,9 @@ class Svenja(Task):
         self.vx, self.vy, self.vz = s[self._speeds].tolist()
 
     def _average_torque(self, turned: np.ndarray) -> float:
-        """What a joint pushes with at most, on average, in N m, if the joints turned so many degrees in this step."""
-        speeds = np.radians(turned[self._places_of_joints]) * self.steps_per_second
-        shares = np.clip(np.abs(self.commands - self.damping / self.joint_speed * speeds), 0.02, 1)
+        """What a joint pushes with at most, on average, in N m, if the joints turned so far in this step (-1..1 is the range of each)."""
+        speeds = turned[self._places_of_joints] * self.steps_per_second
+        shares = np.clip(np.abs(self.commands - self._push * speeds), 0.02, 1)
         return float((shares * self._strengths).mean())
 
     def after_step(self) -> None:
@@ -328,8 +328,8 @@ class Svenja(Task):
 
     @reward(-0.5, on=False)
     def effort(self) -> float:
-        """How hard her joints push, on average: 1 at 3000 N m. Legs that push against each other cost strength and bring nothing. Only for control by torque."""
-        return min(1.0, self.torque / 3000)
+        """How hard her joints push, on average: 1 at 1000 N m. Legs that push against each other cost strength and bring nothing. Only for control by torque. YARS uses at least 2 % of the full strength for each joint."""
+        return min(1.0, self.torque / 1000)
 
     @reward(-0.5)
     def jerky_joints(self) -> float:

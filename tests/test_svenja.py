@@ -308,11 +308,14 @@ def test_effort_is_what_the_joints_push_with():
     task.prepare()
     full = (1500 + 15000) / 2  # half of the joints are hips, the others knees and ankles
     given_way = np.radians(0.5) * task.steps_per_second * task.damping / task.joint_speed  # 0.5 degrees in a step
-    for command, degrees, share in ((0, 0, 0.02), (1, 0, 1), (-0.5, 0, 0.5), (0, 0.5, given_way), (given_way, 0.5, 0.02)):
-        task.commands = np.full(len(task._motor_values), float(command))
-        task.torque = task._average_torque(np.full(len(task._joints), float(degrees)))
+    for command, degrees, share in ((0, 0, 0.02), (1, 0, 1), (-0.5, 0, 0.5), (0, 0.5, given_way), (given_way, 0.5, 0.02), (given_way, -0.5, 2 * given_way)):
+        task.commands, turned = np.full(len(task._motor_values), float(command)), np.zeros(len(task._joints))
+        for v in task._motor_values:  # the sensors give -1..1 for the range of a joint, and a positive command raises that
+            joint = task._sensor_values[place := task.find(f"sensor {v.name}")[0]]
+            turned[task._joints.tolist().index(place)] = 2 * degrees / abs(joint.real_high - joint.real_low)
+        task.torque = task._average_torque(turned)
         assert task.torque == pytest.approx(share * full)
-        assert task.effort() == pytest.approx(min(1, share * full / 3000))
+        assert task.effort() == pytest.approx(min(1, share * full / 1000))
     assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "effort").on, "a run asks for it, it is not a standard"
 
 
