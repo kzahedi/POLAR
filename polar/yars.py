@@ -244,8 +244,6 @@ class Yars:
             if solver_iterations:
                 _set_solver(whole, solver_iterations)
             alter(whole)  # for a test under other conditions; sensors and motors must stay the same
-            if film:
-                whole["yars"].get("screens", {}).get("screen", {}).pop("osd", None)  # no clock in the picture
             if camera:  # where it stands and what it looks at, both from the robot, and how many degrees a second it goes round it
                 whole["yars"]["screens"]["screen"]["camera"] = {k: dict(zip("xyz", map(float, v))) for k, v in zip(("position", "lookAt"), camera)}
             if camera and len(camera) > 2:  # YARS multiplies its speed by a tenth of pi

@@ -109,7 +109,9 @@ There must be a whole number of physics steps for each decision, otherwise YARS 
 
 An update is something else: the network changes, for Svenja once in 8,000 decisions, which are 160 simulated seconds. Where POLAR says only "step", it means one decision.
 
-Use a YARS from 25 December 2026 or later (`e88f5cfb`). Older ones lack `damping`, which makes joints driven by torques hold like muscles, and she looks different there.
+Use a YARS from 26 December 2026 or later. Older ones lack her evening sky and the floor of plates, and those before 25 December (`e88f5cfb`) also lack `damping`, which makes joints driven by torques hold like muscles.
+
+Her skin with the glowing lines is painted by a program and only changes how she looks. The legs that step together have the same colour: blue for front left, middle right and hind left, orange for the others.
 
 Does she need the grip? This lets the newest policy walk twice at each value; the window has the same in the tab Policy under "Test":
 

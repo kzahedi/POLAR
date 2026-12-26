@@ -1,0 +1,38 @@
+// Svenja's cyberpunk skin. Colour, relief and light are painted by a program
+material SvenjaCyber
+{
+    receive_shadows on
+    technique
+    {
+        pass
+        {
+            ambient 1.0 1.0 1.0 1.0
+            diffuse 1.0 1.0 1.0 1.0
+            specular 0.35 0.38 0.45 1.0 38
+            emissive 0.0 0.0 0.0 1.0
+
+            texture_unit
+            {
+                texture svenja-cyber-colour.png
+                filtering anisotropic
+                max_anisotropy 8
+                colour_op modulate
+            }
+            // shines by itself, whatever the light
+            texture_unit
+            {
+                texture svenja-cyber-light.png
+                filtering anisotropic
+                max_anisotropy 8
+                colour_op add
+            }
+            // relief: read by YARS, see MaterialManager
+            texture_unit normal_map
+            {
+                texture svenja-cyber-relief.png
+                filtering anisotropic
+                max_anisotropy 8
+            }
+        }
+    }
+}

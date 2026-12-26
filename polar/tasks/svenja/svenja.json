@@ -28,18 +28,18 @@
         },
         "osd": {
           "time": {
-            "colour": "#FFFF00",
+            "colour": "#c4e4ec",
             "font": "Time",
-            "size": 25
+            "size": 24
           },
           "robot": {
-            "colour": "#FFFF00",
+            "colour": "#c4e4ec",
             "font": "Robot",
-            "size": 25
+            "size": 24
           }
         }
       },
-      "sky_name": "YARS/CloudySky",
+      "sky_name": "YARS/DuskSky",
       "cameras": {
         "orbit": {
           "speed": 0.0,
@@ -73,7 +73,7 @@
       "name": "env",
       "ground": {
         "visualisation": {
-          "texture_name": "YARS/DryGround"
+          "texture_name": "YARS/PlateFloor"
         }
       },
       "box": []
@@ -91,7 +91,7 @@
                 "name": "main",
                 "pose_z": 0.5,
                 "visualisation": {
-                  "mesh_name": "Main.mesh"
+                  "mesh_name": "Cyber_Main.mesh"
                 },
                 "physics": {
                   "mass_kg": 10.0,
@@ -107,7 +107,7 @@
                   "z": 0.553054
                 },
                 "visualisation": {
-                  "mesh_name": "Head.mesh"
+                  "mesh_name": "Cyber_Head.mesh"
                 },
                 "physics": {
                   "mass_kg": 10.0,
@@ -123,7 +123,7 @@
                   "z": 0.618514
                 },
                 "visualisation": {
-                  "mesh_name": "Rear.mesh"
+                  "mesh_name": "Cyber_Rear.mesh"
                 },
                 "physics": {
                   "mass_kg": 20.0,
@@ -140,7 +140,7 @@
                   "z": 0.847976
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_F_R.mesh"
+                  "mesh_name": "Cyber_Femur_F_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.0,
@@ -157,7 +157,7 @@
                   "z": 0.913042
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_F_R.mesh"
+                  "mesh_name": "Cyber_Tibia_F_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.5,
@@ -174,7 +174,7 @@
                   "z": 0.254967
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_F_R.mesh"
+                  "mesh_name": "Cyber_Tarsus_F_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.0,
@@ -191,7 +191,7 @@
                   "z": 0.847976
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_F_L.mesh"
+                  "mesh_name": "Cyber_Femur_F_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.0,
@@ -208,7 +208,7 @@
                   "z": 0.913042
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_F_L.mesh"
+                  "mesh_name": "Cyber_Tibia_F_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.5,
@@ -225,7 +225,7 @@
                   "z": 0.254967
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_F_L.mesh"
+                  "mesh_name": "Cyber_Tarsus_F_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.0,
@@ -242,7 +242,7 @@
                   "z": 0.859246
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_C_R.mesh"
+                  "mesh_name": "Cyber_Femur_C_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.0,
@@ -259,7 +259,7 @@
                   "z": 0.903537
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_C_R.mesh"
+                  "mesh_name": "Cyber_Tibia_C_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.5,
@@ -276,7 +276,7 @@
                   "z": 0.261126
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_C_R.mesh"
+                  "mesh_name": "Cyber_Tarsus_C_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.0,
@@ -293,7 +293,7 @@
                   "z": 0.859246
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_C_L.mesh"
+                  "mesh_name": "Cyber_Femur_C_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.0,
@@ -310,7 +310,7 @@
                   "z": 0.903537
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_C_L.mesh"
+                  "mesh_name": "Cyber_Tibia_C_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.5,
@@ -327,7 +327,7 @@
                   "z": 0.261126
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_C_L.mesh"
+                  "mesh_name": "Cyber_Tarsus_C_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 1.0,
@@ -344,7 +344,7 @@
                   "z": 0.892816
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_R_R.mesh"
+                  "mesh_name": "Cyber_Femur_R_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 4.0,
@@ -361,7 +361,7 @@
                   "z": 0.911182
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_R_R.mesh"
+                  "mesh_name": "Cyber_Tibia_R_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 3.0,
@@ -378,7 +378,7 @@
                   "z": 0.250164
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_R_R.mesh"
+                  "mesh_name": "Cyber_Tarsus_R_R.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.4,
@@ -395,7 +395,7 @@
                   "z": 0.892816
                 },
                 "visualisation": {
-                  "mesh_name": "Femur_R_L.mesh"
+                  "mesh_name": "Cyber_Femur_R_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 4.0,
@@ -412,7 +412,7 @@
                   "z": 0.911182
                 },
                 "visualisation": {
-                  "mesh_name": "Tibia_R_L.mesh"
+                  "mesh_name": "Cyber_Tibia_R_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 3.0,
@@ -429,7 +429,7 @@
                   "z": 0.250164
                 },
                 "visualisation": {
-                  "mesh_name": "Tarsus_R_L.mesh"
+                  "mesh_name": "Cyber_Tarsus_R_L.mesh"
                 },
                 "physics": {
                   "mass_kg": 2.4,
@@ -1598,11 +1598,11 @@
         "particles": false,
         "target": "main",
         "init": {
-          "colour": "#ff7a00",
+          "colour": "#ff2a7a",
           "size": 0.08
         },
         "final": {
-          "colour": "#ff7a0000",
+          "colour": "#ff2a7a00",
           "size": 0.02
         },
         "offset": {
