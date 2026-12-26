@@ -67,8 +67,10 @@ class Humanoid(Task):
         self._feet = np.array([self.find(f"place {s} *") for s in SIDES])
         self._soles = np.array([self.find(f"turn {s} *") for s in SIDES])
         self._share = 1 - exp(-1 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
-        order = [name for name, *_ in MOVES]
-        self._order = {name: i for i, name in enumerate(order)}
+        self.prepare_curves()
+
+    def prepare_curves(self) -> None:
+        self._order = {name: i for i, (name, *_) in enumerate(MOVES)}
         self._like = np.array([[self._order[f"{s} {j}"] for j in ("hip pitch", "knee", "ankle pitch")] for s in SIDES])
         t = np.arange(200) / 2
         self._person = np.stack([np.interp(t, *np.array(c + ((100 + c[0][0], c[0][1]),), float).T) for c in CURVES.values()], 1)
@@ -79,9 +81,9 @@ class Humanoid(Task):
         """Where a walking person would have the joints that the policy moves, in degrees. The left heel lands at the start of the round."""
         out, p = np.zeros(len(MOVES)), self.turn(self.rhythm) + later / self.rhythm
         for i, legs in enumerate(self._like):
-            hip, knee, ankle = self._person[int((p + 0.5 * i) % 1 * 200) % 200]
+            hip, knee, ankle = self._person[round((p + 0.5 * i) % 1 * 200) % 200]
             out[legs] = -hip, knee, -ankle  # a pitch grows when the front goes down
-            other = self._person[int((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0]
+            other = self._person[round((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0]
             out[self._order[f"{SIDES[i]} shoulder pitch"]] = -0.8 * (other - 6)  # the arm swings with the leg of the other side
             out[self._order[f"{SIDES[i]} elbow"]] = -20
         return out
