@@ -303,6 +303,17 @@ def test_swinging_to_and_fro_costs():
     assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "swinging body").on, "a run asks for it, it is not a standard"
 
 
+def test_rolling_from_side_to_side_costs():
+    task = load_task("svenja")({})
+    task.tilt, task.pitch, said = (0.0, 2.0), 30.0, []
+    for roll in (2.0, 2.1, 1.75, 2.5, 9.0):
+        task.roll = roll
+        said.append(task.rolling_body())
+    a_second = task.steps_per_second
+    assert said == pytest.approx([0, 0.1 * a_second / 25, 0.25 * a_second / 25, 0.5 * a_second / 25 if a_second < 50 else 1, 1]), "forward tilt does not count"
+    assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "rolling body").on, "a run asks for it, it is not a standard"
+
+
 def test_an_older_run_stays_as_it_was():
     task = load_task("svenja")
     old = {s.name: s.standard for s in task.settings if s.name != "legs_collide"}

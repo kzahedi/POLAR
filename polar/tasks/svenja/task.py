@@ -309,6 +309,11 @@ class Svenja(Task):
         """How fast her direction swings to and fro. A wood ant swings by less than 5 degrees in a round of steps (Reinhardt and Blickhan 2014)."""
         return min(1.0, self.turning / 25)
 
+    @reward(-1.0, on=False)
+    def rolling_body(self) -> float:
+        """How fast she tilts from side to side."""
+        return min(1.0, abs(self.roll - self.tilt[1]) * self.steps_per_second / 25)
+
     @reward(-0.5)
     def jerky_joints(self) -> float:
         """Sudden changes of the speed of the joints."""
