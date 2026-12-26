@@ -1,0 +1,321 @@
+"""A humanoid robot of 1.75 m and 72 kg with 31 joints learns to walk like a person: heel first, with bending knees and swinging arms."""
+
+from math import cos, exp, hypot, pi, radians, sin
+
+import numpy as np
+
+from polar.api import Channel, Setting
+from polar.task import Clock, Rate, Task, end, measure, observation, reward
+
+SIDES = ("left", "right")
+STANDS = 0.62  # share of a stride for which a foot stands in a walking person
+# How the joints of a walking person move, in degrees, from one landing of the heel to the next: moment of the stride in
+# percent, and angle. Typical curves as in textbooks on gait (Winter; Perry and Burnfield), rounded. The hip counts from a
+# thigh that hangs straight down.
+CURVES = {
+    "hip": ((0, 24), (10, 19), (20, 9), (30, 0), (40, -9), (50, -14), (60, -5), (70, 13), (80, 25), (90, 27)),
+    "knee": ((0, 5), (7, 14), (15, 18), (22, 15), (30, 9), (40, 5), (50, 12), (60, 36), (72, 61), (82, 45), (91, 15), (96, 6)),
+    "ankle": ((0, 0), (6, -6), (13, -1), (25, 5), (40, 10), (48, 9), (55, 0), (63, -17), (71, -9), (80, 0), (90, 1)),
+}
+# What the policy moves: name, motor, how many degrees an action of 1 is, and whether it changes its sign in a mirror
+MOVES = (
+    ("waist roll", "waist 1", 12, True), ("waist pitch", "waist 2", 15, False), ("waist yaw", "waist 3", 20, True),
+    *((f"{s} {name}", f"{s} {motor}", most, turns) for s in SIDES for name, motor, most, turns in (
+        ("hip pitch", "hip forward", 45, False), ("hip yaw", "hip side 1", 15, True), ("hip roll", "hip side 2", 15, True), ("knee", "knee", 65, False),
+        ("ankle roll", "ankle 1", 15, True), ("ankle pitch", "ankle 2", 30, False),
+        ("shoulder pitch", "shoulder forward", 40, False), ("shoulder roll", "shoulder side 2", 20, True), ("elbow", "elbow", 50, False))),
+)
+
+
+class Humanoid(Task):
+    """A humanoid with 31 joints walks straight on. It begins standing, with a network that knows nothing or that has copied a starting gait, and shall walk as a person does without falling."""
+
+    name = "Humanoid walks"
+    robot = "humanoid.json"
+    discount = 0.99
+    solver_iterations = 50  # half of its file, to learn faster. Tests and videos use all
+    settings = (
+        Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
+        Setting("rhythm", "number", 1.15, "Time for one stride, that is two steps. The clock it sees, the starting gait and the reward for the rhythm follow it. People take 1 to 1.2 s", 0.5, 4, unit="s", live=False),
+        Setting("top_speed", "number", 1.1, "Up to this speed the reward for walking forward rises. People like to walk at 1.3 m/s", 0.1, 4, unit="m/s", live=False),
+        Setting("stiffness", "number", 5.0, "How hard a joint is pulled to where the policy wants it: at 5 it uses its full torque from 1/5 rad, that is 11 degrees, on. Small values let it give way like a leg that is not tense", 0.5, 10, unit="1/rad", live=False),
+        Setting("smoothing", "number", 0.03, "The wanted places follow the policy within about this time, so that quick random changes, which learning needs, do not make the robot tremble", 0, 0.5, unit="s", live=False),
+        Setting("start_noise", "number", 2.0, "How different the starts are: a random change of all joints before it sets off", 0, 20, unit="degrees", live=False),
+    )
+    observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
+               Rate("sensor waist *", 200), *(Rate(f"sensor {s} {j}*", 400) for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")), "contact *", Clock("rhythm"))
+    actions = tuple(Channel(name, -most, most, "degrees") for name, _, most, _ in MOVES)
+    mirrored = (*(name for name, _, _, turns in MOVES if turns), "tilt sideways", "turned", "speed sideways", "turning sideways", "turning round",
+                *(f"{speed}{j}" for speed in ("", "speed ") for j in ("waist 1", "waist 3", *(f"{s} {j}" for s in SIDES for j in ("hip side 1", "hip side 2", "ankle 1", "shoulder side 1", "shoulder side 2")))))
+    ahead = (1.0, 0.0)
+
+    def build(self, robot: dict) -> None:
+        xyz = {"x": True, "y": True, "z": True}
+        for s in SIDES:  # only for the reward and the measures; the policy does not see them
+            robot["sensors"] += [{"#tag": "position", "name": f"place {s}", "object_name": f"{s} foot", "coordinates": xyz}, {"#tag": "orientation", "name": f"turn {s}", "object_name": f"{s} foot", "coordinates": xyz}]
+
+    def prepare(self) -> None:
+        names = [v.name for v in self._motor_values]
+        self._moved = np.array([names.index(m) for _, m, _, _ in MOVES])
+        self._most = np.array([m for _, _, m, _ in MOVES], float)
+        self._joints = np.array([self.find(f"sensor {n}")[0] for n in names])
+        v = [self._sensor_values[i] for i in self._joints]
+        self._degrees = np.array([(x.real_high - x.real_low) / (x.high - x.low) for x in v])
+        self._place, self._tilt = self.find("position pelvis *"), self.find("orientation pelvis *")
+        self._speed, self._turning = self.find("velocity pelvis *"), self.find("turning pelvis *")
+        self._contact = np.array([self.find(f"contact {s} foot")[0] for s in SIDES])
+        self._feet = np.array([self.find(f"place {s} *") for s in SIDES])
+        self._soles = np.array([self.find(f"turn {s} *") for s in SIDES])
+        self._share = 1 - exp(-1 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
+        order = [name for name, *_ in MOVES]
+        self._order = {name: i for i, name in enumerate(order)}
+        self._like = np.array([[self._order[f"{s} {j}"] for j in ("hip pitch", "knee", "ankle pitch")] for s in SIDES])
+        t = np.arange(200) / 2
+        self._person = np.stack([np.interp(t, *np.array(c + ((100 + c[0][0], c[0][1]),), float).T) for c in CURVES.values()], 1)
+
+    # ---- The body and its motors
+
+    def person(self, later: float = 0.0) -> np.ndarray:
+        """Where a walking person would have the joints that the policy moves, in degrees. The left heel lands at the start of the round."""
+        out, p = np.zeros(len(MOVES)), self.turn(self.rhythm) + later / self.rhythm
+        for i, legs in enumerate(self._like):
+            hip, knee, ankle = self._person[int((p + 0.5 * i) % 1 * 200) % 200]
+            out[legs] = -hip, knee, -ankle  # a pitch grows when the front goes down
+            other = self._person[int((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0]
+            out[self._order[f"{SIDES[i]} shoulder pitch"]] = -0.8 * (other - 6)  # the arm swings with the leg of the other side
+            out[self._order[f"{SIDES[i]} elbow"]] = -20
+        return out
+
+    def _pull(self, places: np.ndarray) -> np.ndarray:
+        """The torques that pull all joints to these places, as shares of the full torque."""
+        return np.clip(np.radians(places - self.sensors[self._joints] * self._degrees) * self.stiffness, -1, 1)
+
+    def command(self, action: np.ndarray) -> np.ndarray:
+        self.wanted = self.wanted + self._share * (action * self._most - self.wanted)
+        self._all[self._moved] = self.wanted
+        return self._pull(self._all)
+
+    def explain_commands(self) -> list[str]:
+        return [f"Smoothing. For each action a wanted place is kept, in degrees from the upright stand: wanted = wanted + {self._share:.6g} * (action * most - wanted), with most = {dict((n, m) for n, _, m, _ in MOVES)}. It begins at 0.",
+                f"Torque. Each motor gets min(1, max(-1, {self.stiffness:g} * (wanted - angle) in radians)) of its full torque. The joints that the policy does not move (neck, wrists, turn of the upper arms) are held at 0 in the same way.",
+                "Damping, inside of the motor: friction 2 in the robot file."]
+
+    def begin(self) -> None:
+        self.phase = self.rng.random()
+        self._all = np.zeros(len(self._motor_values))
+        start = np.zeros(len(self._all))
+        start[self._moved] = self.rng.normal(0, self.start_noise, len(MOVES))
+        for _ in range(15):
+            self.drive(self._pull(start))
+        self.wanted = start[self._moved]
+        self.x0, self.y0 = self.sensors[self._place[:2]]
+        self.pace = self.aside = 0.0
+        self.angles = self.sensors[self._joints] * self._degrees
+        self.moved = np.zeros(len(self._all))
+        self.stood = [True, True]
+        self.landings: list[tuple[int, float, float]] = []  # foot, time, place
+        self.standing = [0, 0, 0]  # steps with no, one and both feet on the ground
+        self.slid = self.gone = self.effort_sum = self.far = 0.0
+        self.high = [0.0, 0.0]
+        self.lifts: list[float] = []
+        self._read(first=True)
+
+    def _read(self, first: bool = False) -> None:
+        s = self.sensors
+        self.x, self.y, self.z = s[self._place]
+        self.roll, self.pitch, self.yaw = s[self._tilt]
+        self.vx, self.vy, self.vz = s[self._speed]
+        feet, down = s[self._feet], (s[self._contact] > 0.5).tolist()
+        self.down = down
+        tilt = np.abs(np.radians(s[self._soles][:, :2]))
+        self.bottom = np.maximum(0.0, feet[:, 2] - 0.025 * np.cos(tilt[:, 1]) - 0.125 * np.sin(tilt[:, 1]) - 0.0475 * np.sin(tilt[:, 0]))  # the lowest edge of the sole
+        if first:
+            self.feet = feet
+        self.slide = np.hypot(*(feet - self.feet)[:, :2].T) * self.steps_per_second
+        self.feet = feet
+
+    def after_step(self) -> None:
+        self._read()
+        angles = self.sensors[self._joints] * self._degrees
+        moved = angles - self.angles
+        self.jerk = float(np.abs(moved - self.moved)[self._moved].mean()) * self.steps_per_second  # degrees per second
+        self.angles, self.moved = angles, moved
+        self.unlike = float(np.sqrt(np.mean((angles[self._moved][self._like] - self.person()[self._like]) ** 2)))  # degrees
+        self.pace += 0.04 * (self.vx - self.pace)  # about half a second
+        self.aside += 0.04 * (self.vy - self.aside)
+        self.effort_now = float(np.mean(self.commands[self._moved] ** 2))
+        if self.time > 2:
+            self.standing[sum(self.down)] += 1
+            self.far += self.unlike
+            self.gone += abs(self.vx) / self.steps_per_second
+            self.slid += sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / self.steps_per_second
+        for i in (0, 1):
+            self.high[i] = max(self.high[i], float(self.bottom[i]))
+            if self.down[i] and not self.stood[i] and self.high[i] > 0.01:  # a foot that only trembles does not step
+                if self.time > 2:
+                    self.landings.append((i, self.time, float(self.feet[i, 0])))
+                    self.lifts.append(self.high[i])
+                self.high[i] = 0.0
+            self.stood[i] = self.down[i]
+
+    # ---- What it feels besides joints, feet and clock
+
+    @observation(-30, 30, "degrees")
+    def tilt_forward(self) -> float:
+        return self.pitch
+
+    @observation(-30, 30, "degrees")
+    def tilt_sideways(self) -> float:
+        return self.roll
+
+    @observation(-60, 60, "degrees")
+    def turned(self) -> float:
+        return self.yaw
+
+    @observation(-2, 2, "m/s")
+    def speed_forward(self) -> float:
+        a = radians(self.yaw)
+        return self.vx * cos(a) + self.vy * sin(a)
+
+    @observation(-1, 1, "m/s")
+    def speed_sideways(self) -> float:
+        a = radians(self.yaw)
+        return self.vy * cos(a) - self.vx * sin(a)
+
+    @observation(-1, 1, "m/s")
+    def speed_upwards(self) -> float:
+        return self.vz
+
+    @observation(-3, 3, "rad/s")
+    def turning_sideways(self) -> float:
+        return self.sensors[self._turning[0]]
+
+    @observation(-3, 3, "rad/s")
+    def turning_forward(self) -> float:
+        return self.sensors[self._turning[1]]
+
+    @observation(-3, 3, "rad/s")
+    def turning_round(self) -> float:
+        return self.sensors[self._turning[2]]
+
+    @observation(0.7, 1.1, "m")
+    def height(self) -> float:
+        return self.z
+
+    # ---- Reward: every part is about 0 to 1 in each step, those with a negative weight are costs
+
+    @reward(1.5)
+    def forward(self) -> float:
+        """Speed straight on, 1 at the top speed. Faster brings nothing more, and from a quarter above it less again. Backwards is below 0."""
+        v = self.vx / self.top_speed
+        return max(-1.0, min(1.0, v) - max(0.0, v - 1.25))
+
+    @reward(1.0)
+    def like_a_person(self) -> float:
+        """How close hips, knees and ankles are to those of a walking person at this moment of the stride: 1 for the same, 0.4 if they are 12 degrees off on average."""
+        return exp(-((self.unlike / 12.5) ** 2))
+
+    @reward(0.6)
+    def rhythm_of_steps(self) -> float:
+        """Whether the feet stand and swing in time with the clock, one after the other. Standing on both all the time brings nothing."""
+        p, right = self.turn(self.rhythm), 0.0
+        for i in (0, 1):
+            right += self.down[i] == ((p + 0.5 * i) % 1 < STANDS)
+        return (right / 2 - STANDS) / (1 - STANDS)
+
+    @reward(0.5)
+    def upright(self) -> float:
+        """Body level and at its usual height."""
+        return max(0.0, 1 - abs(self.z - 1.0) / 0.2) * max(0.0, 1 - hypot(self.pitch, self.roll) / 30)
+
+    @reward(-0.4)
+    def sliding_feet(self) -> float:
+        """How fast standing feet slide: 1 at half a metre per second."""
+        return min(1.0, sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / 0.5)
+
+    @reward(-0.5)
+    def off_course(self) -> float:
+        """Turned away from straight on, or drifting sideways."""
+        return min(1.0, abs(self.yaw) / 30) / 2 + min(1.0, abs(self.aside) / 0.3 + abs(self.y - self.y0) / 2) / 2
+
+    @reward(-0.3)
+    def rocking_body(self) -> float:
+        """How fast the body turns and moves up and down."""
+        return min(1.0, float(np.abs(self.sensors[self._turning]).sum()) / 6 + abs(self.vz) / 1.5)
+
+    @reward(-1.0)
+    def effort(self) -> float:
+        """The torques, squared, as shares of what each joint can do."""
+        return min(1.0, self.effort_now)
+
+    @reward(-0.3)
+    def jerky_joints(self) -> float:
+        """Sudden changes of the speed of the joints."""
+        return min(1.0, self.jerk / 150)
+
+    @reward(-30)
+    def failed(self) -> float:
+        """1 in the step in which it falls, turns round or walks backwards."""
+        return float(self.fell() or self.turned_round() or self.walked_backwards())
+
+    # ---- End of an episode
+
+    @end
+    def fell(self) -> bool:
+        return self.z < 0.75 or abs(self.pitch) > 45 or abs(self.roll) > 45
+
+    @end
+    def turned_round(self) -> bool:
+        return abs(self.yaw) > 60
+
+    @end
+    def walked_backwards(self) -> bool:
+        return self.x - self.x0 < -0.5
+
+    # ---- Measures, with the values of a walking person or our own goals
+
+    @measure(0, 20, "s", name="Time walked")
+    def time_walked(self) -> float:
+        """How long the episode took"""
+        return self.time
+
+    @measure(0, 2, "m/s", goal=(0.9, None), name="Speed")
+    def speed(self) -> float:
+        """Average speed straight on, from the start"""
+        return (self.x - self.x0) / self.time if self.time else float("nan")
+
+    @measure(0, 1, "m", goal=(0.45, None), name="Step length")
+    def step_length(self) -> float:
+        """How far one foot lands in front of the other. In people about 0.4 of their height, here 0.7 m."""
+        steps = [b[2] - a[2] for a, b in zip(self.landings, self.landings[1:]) if a[0] != b[0]]
+        return float(np.mean(steps)) if steps else float("nan")
+
+    @measure(0, 1, goal=(0.15, 0.35), name="Both feet on the ground")
+    def both_feet(self) -> float:
+        """Share of the time. In a walking person about a quarter, in a running one 0"""
+        return self.standing[2] / sum(self.standing) if sum(self.standing) else float("nan")
+
+    @measure(0, 0.2, "m", goal=(0.03, None), name="Lift of the feet")
+    def lift_height(self) -> float:
+        """How high the lowest edge of a sole comes in a step"""
+        return float(np.mean(self.lifts)) if self.lifts else float("nan")
+
+    @measure(0, 0.5, goal=(None, 0.1), name="Slipping")
+    def slipping(self) -> float:
+        """How far standing feet slide, compared with the way of the body"""
+        return self.slid / self.gone if self.gone > 0.5 else float("nan")
+
+    @measure(0, 40, "degrees", goal=(None, 10), name="Difference from a person")
+    def difference(self) -> float:
+        """How far hips, knees and ankles are from the curves of a walking person, on average"""
+        return self.far / sum(self.standing) if sum(self.standing) else float("nan")
+
+    # ---- The starting gait
+
+    def teacher(self) -> np.ndarray:
+        """The movements of a walking person. Nobody balances: played to the robot alone, it falls after a few steps."""
+        return np.clip(self.person(self.smoothing + 0.04) / self._most, -1, 1)
+
+    def more_signals(self) -> dict[str, float]:
+        out = {f"lowest edge {s} foot": float(b) for s, b in zip(SIDES, self.bottom)}  # m
+        return out | {f"person {name}": float(a) for (name, *_), a in zip(MOVES, self.person())}
