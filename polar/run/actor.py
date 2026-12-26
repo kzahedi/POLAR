@@ -28,6 +28,7 @@ class Work:
     policy: object | None = None  # None: still the same
     teacher: bool = False  # the starting gait controls the robot, not the policy
     record: bool = False  # save the next whole episode step by step
+    solver_iterations: int | None = None  # from this piece on. None: still the same
 
 
 class Recording:
@@ -67,6 +68,9 @@ class Actor:
     def work(self, w: Work) -> Fragment:
         began = time.perf_counter()
         self.policy = w.policy or self.policy
+        if w.solver_iterations is not None:
+            self.env.set_solver_iterations(w.solver_iterations)
+            self.observation = None  # an episode is not calculated in two ways, and only a new start can be repeated exactly
         rng = np.random.default_rng(w.seed)
         if forget := getattr(self.policy, "forget", None):
             forget()  # the chance in a piece depends on its number only. The robot goes on from where this simulator left it
@@ -151,7 +155,7 @@ def _end_with_parent() -> None:
     os.killpg(os.getpgrp(), signal.SIGKILL)  # it hangs: everything that belongs to it
 
 
-def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: str, iterations: int = 0) -> None:
+def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: str, solver_iterations: int = 0) -> None:
     """The actor process."""
     os.setpgrp()  # so that the learner can end this process with everything it started
 
@@ -166,11 +170,11 @@ def main(pipe, task: str, settings: dict, info: TaskInfo, number: int, folder: s
     try:
         from polar.task import load_task, make_env
 
-        env = make_env(load_task(task), settings, iterations=iterations)
+        env = make_env(load_task(task), settings, solver_iterations=solver_iterations)
         if [c.name for c in env.info.observations] != [c.name for c in info.observations]:
             raise ValueError("The observations of the simulator are not those of the task")
         actor = Actor(env, number, Path(folder))
-        pipe.send(("ready", None))
+        pipe.send(("ready", env.takes_solver_iterations))
         while (work := _next(pipe)) is not None:
             pipe.send(("piece", (work.piece, actor.work(work))))
     except Exception as e:

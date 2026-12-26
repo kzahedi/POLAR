@@ -12,7 +12,7 @@ import pytest
 
 from polar.yars import Yars, YarsError, find_yars, read_robot
 
-ROBOT = {"yars": {"robots": [{"robot": {
+ROBOT = {"yars": {"simulator": {"frequency": 100}, "robots": [{"robot": {
     "name": "toy",
     "body": {"ply": [{"name": "leg", "filename": "shapes/leg.ply"}]},
     "sensors": [

@@ -18,7 +18,7 @@ from polar.run.folder import Problem, read_json
 from polar.task import describe, load_task
 from stubs import TASK, kill_all, status, wait_for
 
-ROBOT = {"yars": {"environment": {"name": "env", "ground": {}}, "robots": [{
+ROBOT = {"yars": {"simulator": {"frequency": 200}, "environment": {"name": "env", "ground": {}}, "robots": [{
     "name": "toy", "body": {"ply": [{"name": "leg", "filename": "leg.ply", "physics": {"mass_kg": 1.0, "friction_value": 0.8}}, {"name": "hip", "filename": "hip.ply", "physics": {"mass_kg": 1.0}}, {"name": "belly", "filename": "b.ply", "physics": {"friction": {"value": 0}}}]},
     "sensors": [{"#tag": "position", "name": "ground", "coordinates": {"x": True, "y": True, "z": True}}],
     "actuators": [{"#tag": "hinge", "name": "knee", "mode": "active", "deflection": {"min": -30, "max": 60}, "mapping": {"min": -1, "max": 1}, "friction": 1.0}],

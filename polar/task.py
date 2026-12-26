@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from polar.api import Channel, Env, Measure, Setting, Step, TaskInfo, Term
-from polar.yars import Value, Yars, YarsError, read_robot
+from polar.yars import MOST_SOLVER_ITERATIONS, Rates, Value, Yars, YarsError, read_rates, read_robot
 
 HERE = Path(__file__).parent / "tasks"
 
@@ -124,7 +124,7 @@ class Task:
     observe: tuple | list = ()  # names of sensors, with * for anything, Command, Rate and Clock
     actions: tuple | list = ()  # Channel for commands of any size, or action(...) for choices; with a robot, all motors
     states: tuple | list = ()  # state(...), if a table can learn it
-    iterations: int = 0  # with a robot: how often YARS goes over all joints and contacts in each step while it learns. Fewer are quicker but less exact; 0: as the file of the robot says
+    solver_iterations: int = 0  # with a robot, while it learns: how often the solver goes over all joints and contacts within one physics step. Fewer are quicker but less exact; 0: as the robot file says
     ahead: tuple[float, float] = (0.0, 1.0)  # with a robot: x and y of the direction in which it shall go. For tests on a slope
     mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
 
@@ -200,9 +200,11 @@ class Task:
         self._yars: Yars | None = None
         self._sensor_values: list[Value] = []
         self._motor_values: list[Value] = []
+        self._rates = Rates(self.steps_per_second, 0, 0)
         self.set_up()
         if self.robot:
             self._sensor_values, self._motor_values, self.steps_per_second = read_robot(self.robot_file(), self.build)
+            self._rates = read_rates(self.robot_file(), self.build)
         self._marked = {kind: [] for kind in ("reward", "end", "measure", "observation")}
         for n in dict.fromkeys(n for c in reversed(type(self).__mro__) for n in vars(c)):
             f = getattr(type(self), n)
@@ -295,6 +297,16 @@ def _unit(v: Value) -> str:
     return "" if (v.low, v.high) == (v.real_low, v.real_high) else v.unit
 
 
+def _solver_iterations(task: Task) -> int:
+    """What the task says last. Older task files call it "iterations"."""
+    names = ("solver_iterations", "iterations")
+    name = next(n for place in (vars(task), *map(vars, type(task).__mro__)) for n in names if n in place)
+    value = getattr(task, name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value % 1 or not 0 <= value <= MOST_SOLVER_ITERATIONS:
+        raise ValueError(f'"{name}" of the task "{task.name}" cannot be {value!r}. It must be a whole number from 1 to {MOST_SOLVER_ITERATIONS}, or 0 for what the robot file says.')
+    return int(value)
+
+
 def _info(task: Task) -> TaskInfo:
     if task._discrete or task.actions:
         actions = tuple(Channel(a.name) if isinstance(a, Action) else a for a in task.actions)
@@ -320,7 +332,9 @@ def _info(task: Task) -> TaskInfo:
         settings=tuple(task.settings),
         has_teacher=type(task).teacher is not Task.teacher,
         uses_yars=bool(task.robot),
-        iterations=task.iterations if task.robot else 0,
+        physics_per_second=task._rates.physics,
+        solver_iterations=_solver_iterations(task) if task.robot else 0,
+        robot_solver_iterations=task._rates.solver_iterations,
         mirrored=task.mirrored,
         text=task.text or inspect.cleandoc(type(task).__doc__ or ""),
     )
@@ -426,6 +440,15 @@ class TaskEnv:
         for k, _, scale, low in self._own:
             out[self.info.observations[k].name] = float((own[k] + 1) / scale + low)
         return out | {k: float(x) for k, x in t.more_signals().items()}
+
+    @property
+    def takes_solver_iterations(self) -> bool:
+        """Whether a new number reaches the robot while it works. If not, the simulator has to be started again."""
+        return not self.task._yars or self.task._yars.takes_solver_iterations
+
+    def set_solver_iterations(self, iterations: int) -> None:
+        if self.task._yars:
+            self.task._yars.set_solver_iterations(iterations)
 
     def close(self) -> None:
         if self.task._yars:

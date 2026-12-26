@@ -28,7 +28,7 @@ class Svenja(Task):
     name = "Svenja walks"
     robot = "svenja.json"
     discount = 0.99
-    iterations = 125  # half of her file: 1.7 times as many steps per second, and she walks nearly the same. From 60 on she slides more, at 30 she falls
+    solver_iterations = 125  # half of her file: 1.7 times as many steps per second, and she walks nearly the same. From 60 on she slides more, at 30 she falls
     settings = (
         Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
         Setting("rhythm", "number", 4.4, "Time for one step of each leg. The clock she sees, the starting gait and the reward for the tripod follow it", 1, 12, unit="s", live=False),

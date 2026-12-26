@@ -177,7 +177,7 @@ class Runner:
         self._load()
         self.copied = self.copied or not self.goal_copy
         self._new_policy()
-        self.crew = Crew(c["task"]["file"], c["task"]["settings"], self.info, self.folder, self.say, changes.option(c, "iterations"))
+        self.crew = Crew(c["task"]["file"], c["task"]["settings"], self.info, self.folder, self.say, changes.option(c, "solver_iterations"))
         self.examiner = Examiner(self)
         self.began = self.update
         self.say(f"{self.folder.name}: {self.about['name']} on {self.info.name}, from step {self.steps}")
@@ -481,8 +481,8 @@ class Runner:
             self.info = info
             write_json(self.folder / "task.json", info.to_json())
             self.crew.new_task_settings(new["task"]["settings"], info)
-        if "options/iterations" in what:
-            self.crew.new_iterations(new["options"]["iterations"])
+        if "options/solver_iterations" in what:
+            self.crew.new_solver_iterations(new["options"]["solver_iterations"])
         if parts & {"settings", "losses", "rewards"}:
             changed = lambda part, values: {n: values[n] for n in values if any(p.startswith(f"{part}/{n}/") or p == f"{part}/{n}" for p in what)} or None
             losses = changed("losses", new["losses"])

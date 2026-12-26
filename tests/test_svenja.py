@@ -120,6 +120,7 @@ def test_describes_herself_without_yars(monkeypatch):
     assert len(info.actions) == 24 and not info.discrete and info.has_teacher and info.uses_yars
     assert len(names) == 62 and {"front left Fe-Ma 1", "command rear right Ti-Ta", "contact binary rear right tarsus", "clock sine", "speed forward"} <= set(names)
     assert info.max_steps == 600 and info.steps_per_second == 50
+    assert (info.physics_per_second, info.solver_iterations, info.robot_solver_iterations) == (200, 125, 250)
     assert info.actions[0].unit == "degrees" and (info.actions[1].low, info.actions[1].high) == (-45, 35)
 
 

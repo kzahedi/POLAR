@@ -10,15 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from polar.run.folder import Problem, append, write_json
+from polar.yars import MOST_SOLVER_ITERATIONS
 
 OTHER_SHAPE = "This changes what the agent sees, does or gets. Make a new run with it"
+OLD_NAMES = {"iterations": "solver_iterations"}  # options that had another name in older runs. A person may still use it
 PARTS = ("settings", "losses", "rewards", "simulators", "until", "task", "options")
 
 
 def options(task: dict) -> list[dict]:
     """What can be set for every run, whatever its task and method. `standard` is for new runs; `before` is what runs do that are older than the option."""
-    yars = [{"name": "iterations", "kind": "whole", "standard": task.get("iterations", 0), "before": 0, "low": 0, "high": 1000,
-             "text": "How often YARS goes over all joints and contacts in each step while the policy learns. Fewer are quicker but less exact. 0: as often as the file of the robot says. Tests, videos and Live always use the number of the file"}] if task.get("uses_yars") else []
+    yars = [{"name": "solver_iterations", "kind": "whole", "standard": task.get("solver_iterations", task.get("iterations", 0)), "before": 0, "low": 0, "high": MOST_SOLVER_ITERATIONS,
+             "text": "How often the solver goes over all joints and contacts within one physics step while the policy learns. Fewer are quicker but less exact. 0: as the robot file says. Tests, videos and Live always use the number of the robot file"}] if task.get("uses_yars") else []
     return yars + [
         {"name": "test_every", "kind": "whole", "standard": 50 if task.get("uses_yars") else 0, "before": 0, "low": 0, "high": 100_000, "unit": "updates",
          "text": "After so many updates the policy is tested without exploration, always from the same starts. The best policy is then chosen by these tests. A test borrows one simulator for some seconds. 0: never"},
@@ -27,9 +29,15 @@ def options(task: dict) -> list[dict]:
     ]
 
 
+def _options_of(config: dict) -> dict:
+    """The options that a run names, with the names of today."""
+    given = config.get("options", {})
+    return {OLD_NAMES[n]: v for n, v in given.items() if n in OLD_NAMES} | {n: v for n, v in given.items() if n not in OLD_NAMES}
+
+
 def option(config: dict, name: str) -> Any:
     """The value of an option in a run."""
-    return config.get("options", {}).get(name, next(o["before"] for o in options({"uses_yars": True}) if o["name"] == name))
+    return _options_of(config).get(name, next(o["before"] for o in options({"uses_yars": True}) if o["name"] == name))
 
 
 def most_simulators() -> int:
@@ -100,8 +108,12 @@ def apply(config: dict, task: dict, method: dict, change: dict, begun: bool) -> 
             if begun and not item.get("live", True):
                 raise Problem(f'"{name}" can only be set before a run learns. Make a new run with it')
             values[name] = setting(item, value)
-    for name, value in _group("options", change.get("options") or {}).items():
-        new.setdefault("options", {})[name] = setting(_find("option", name, options(task)), value)
+    wanted = _group("options", change.get("options") or {})
+    for name, value in wanted.items():
+        today = OLD_NAMES.get(name, name)
+        if today != name and wanted.get(today, value) != value:
+            raise Problem(f'"{today}" and "{name}" are the same option, but they have different values: {wanted[today]} and {value}')
+        new["options"] = _options_of(new) | {today: setting(_find("option", today, options(task)), value)}
     for name, value in _group("rewards", change.get("rewards") or {}).items():
         _find("reward term", name, task["rewards"])
         new["rewards"][name] = number(name, value)
@@ -128,7 +140,7 @@ def difference(old: dict, new: dict) -> dict[str, list]:
     paths = {}
     for path, a, b in (("settings", old["method"]["settings"], new["method"]["settings"]), ("task", old["task"]["settings"], new["task"]["settings"]), ("rewards", old["rewards"], new["rewards"])):
         paths |= {f"{path}/{n}": [a.get(n), b[n]] for n in b if a.get(n) != b[n]}
-    paths |= {f"options/{n}": [option(old, n), v] for n, v in new.get("options", {}).items() if option(old, n) != v}
+    paths |= {f"options/{n}": [option(old, n), v] for n, v in _options_of(new).items() if option(old, n) != v}
     for name, term in new["losses"].items():
         before = old["losses"].get(name, {})
         paths |= {f"losses/{name}/{k}": [before.get(k), v] for k, v in term.items() if before.get(k) != v}

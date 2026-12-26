@@ -25,7 +25,9 @@ class Simulator:
     process: mp.Process
     pipe: object
     task_version: int
+    solver_iterations: int  # with which it was started, or which it was told last
     ready: bool = False
+    takes_solver_iterations: bool = False  # while it works; known as soon as it is ready
     closing: bool = False
     work: actor.Work | None = None
     since: float = 0.0  # of the present activity
@@ -35,8 +37,8 @@ class Simulator:
 class Crew:
     """Nobody else talks to the simulators. `wanted` may change at any time."""
 
-    def __init__(self, task: str, settings: dict, info: TaskInfo, folder: Path, say: Callable[[str], None], iterations: int = 0):
-        self.iterations = iterations
+    def __init__(self, task: str, settings: dict, info: TaskInfo, folder: Path, say: Callable[[str], None], solver_iterations: int = 0):
+        self.solver_iterations = solver_iterations
         self.task, self.settings, self.info, self.folder, self.say = task, settings, info, folder, say
         self.wanted = 0
         self.members: list[Simulator] = []
@@ -69,14 +71,15 @@ class Crew:
         self.settings, self.info = settings, info
         self._task_version += 1
 
-    def new_iterations(self, iterations: int) -> None:
-        """The same for how exactly YARS calculates."""
-        self.iterations = iterations
-        self._task_version += 1
+    def new_solver_iterations(self, iterations: int) -> None:
+        """Each simulator hears it with its next piece, so that no piece is calculated in two ways, and begins a new episode. One with an older YARS is replaced after its piece."""
+        self.solver_iterations = iterations
 
     def give(self, member: Simulator, work: actor.Work, policy) -> None:
         work.policy = policy if member.policy is not policy else None
+        work.solver_iterations = self.solver_iterations if member.solver_iterations != self.solver_iterations else None
         member.policy, member.work, member.since = policy, work, time.monotonic()
+        member.solver_iterations = self.solver_iterations
         self._send(member, work)
 
     def look_after(self) -> list[tuple[int, Fragment]]:
@@ -85,7 +88,8 @@ class Crew:
         self._stuck()
         staying = [m for m in self.members if not m.closing]
         for m in staying:
-            if m.task_version != self._task_version and not m.work:
+            deaf = m.ready and not m.takes_solver_iterations and m.solver_iterations != self.solver_iterations
+            if (m.task_version != self._task_version or deaf) and not m.work:
                 self._dismiss(m)
         staying = [m for m in staying if not m.closing]
         staying.sort(key=lambda m: (m.work is not None, m.ready, -m.number))  # first those that have nothing to do
@@ -111,10 +115,10 @@ class Crew:
         number = min(set(range(len(self.members) + 1)) - {m.number for m in self.members})
         spawn = mp.get_context("spawn")
         ours, theirs = spawn.Pipe()
-        process = spawn.Process(target=actor.main, args=(theirs, self.task, self.settings, self.info, number, str(self.folder), self.iterations), name=f"polar simulator {number + 1}")
+        process = spawn.Process(target=actor.main, args=(theirs, self.task, self.settings, self.info, number, str(self.folder), self.solver_iterations), name=f"polar simulator {number + 1}")
         process.start()
         theirs.close()  # so that both sides notice when the other one is gone
-        self.members.append(Simulator(number, process, ours, self._task_version, since=time.monotonic()))
+        self.members.append(Simulator(number, process, ours, self._task_version, self.solver_iterations, since=time.monotonic()))
 
     def _send(self, m: Simulator, what) -> None:
         try:
@@ -133,7 +137,7 @@ class Crew:
             while m.pipe.poll():
                 kind, content = m.pipe.recv()
                 if kind == "ready":
-                    m.ready = True
+                    m.ready, m.takes_solver_iterations = True, bool(content)
                 elif kind == "piece":
                     self.slowest = max(self.slowest, time.monotonic() - m.since)
                     m.work, m.since, self.failures = None, time.monotonic(), 0

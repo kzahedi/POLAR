@@ -177,8 +177,8 @@ def test_copies_the_teacher_first_then_learns(c, follow, monkeypatch):
 def test_a_new_policy_is_sent_also_if_its_version_is_the_same():
     from polar.run import crew
     sent = []
-    team = SimpleNamespace(_send=lambda member, work: sent.append(work.policy))
-    member = crew.Simulator(0, None, None, 0)
+    team = SimpleNamespace(_send=lambda member, work: sent.append(work.policy), solver_iterations=0)
+    member = crew.Simulator(0, None, None, 0, 0)
     before, copied = SimpleNamespace(version=0), SimpleNamespace(version=0)
     for policy in (before, before, copied, copied):
         crew.Crew.give(team, member, SimpleNamespace(policy=None), policy)

@@ -26,7 +26,11 @@ from pathlib import Path
 
 import numpy as np
 
+from polar.body import inside, number
+
 PORT = re.compile(r"--> port (\d+) opened")
+SOLVER = re.compile(r"solver iterations (\d+)")  # an older YARS does not say this
+MOST_SOLVER_ITERATIONS = 10_000
 AXES = "xyz"
 
 
@@ -44,6 +48,15 @@ class Value:
     real_low: float
     real_high: float
     unit: str = "degrees"
+
+
+@dataclass(frozen=True)
+class Rates:
+    """How the time of a robot is divided: decisions of the policy per second, physics steps per second, and how often the solver goes over all joints and contacts within one physics step."""
+
+    decisions: float
+    physics: int  # 0: the file does not say it
+    solver_iterations: int
 
 
 def find_yars() -> Path:
@@ -99,16 +112,63 @@ def _nothing(robot: dict) -> None:
     pass
 
 
-def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[list[Value], list[Value], float]:
-    """What the robot reports, what it can be told, and how often per second. From its file, without YARS. `build` may change the robot first."""
+def _open(path: Path, build: Callable[[dict], None]) -> tuple[dict, dict]:
+    """The whole file and the robot in it."""
     try:
-        robot = json.loads(Path(path).read_text())["yars"]["robots"][0]
+        whole = json.loads(Path(path).read_text())
+        robot = whole["yars"]["robots"][0]
         robot = robot.get("robot", robot)
         build(robot)
+        return whole, robot
     except FileNotFoundError:
         raise YarsError(f"The robot file {path} does not exist.") from None
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise YarsError(f"The robot file {path} cannot be read: {type(e).__name__} {e}") from None
+
+
+def read_rates(path: Path, build: Callable[[dict], None] = _nothing) -> Rates:
+    """From the file of a robot, without YARS."""
+    return _rates(path, *_open(path, build))
+
+
+def _rates(path: Path, whole: dict, robot: dict) -> Rates:
+    """With the standards of YARS for what is missing. What would end YARS is explained here."""
+    simulator = inside(whole["yars"], "simulator")
+    decisions = number(inside(robot, "controller").get("frequency")) or 10.0
+    physics = number(simulator["frequency"]) or 100.0 if "frequency" in simulator else 0.0
+    if physics and (physics % decisions or decisions % 1):
+        fits = [n * decisions for n in (physics // decisions, physics // decisions + 1) if n]
+        why = "Both must be whole numbers" if physics % 1 or decisions % 1 else f"The physics steps must be a multiple of the decisions, for example {' or '.join(f'{n:g}' for n in fits)}"
+        raise YarsError(f'The robot file {path} wants {physics:g} physics steps per second ("frequency" of the simulator) and {decisions:g} decisions per second ("frequency" of the controller). {why}.')
+    if "solver" in simulator and "solver_iterations" in simulator:
+        raise YarsError(f'The robot file {path} says twice how often the solver goes over all joints and contacts. Keep one: "solver": {{"iterations": 250}} or its short form "solver_iterations": 250.')
+    given = inside(simulator, "solver").get("iterations", 10)
+    solver = number(given)
+    if isinstance(given, bool) or solver is None or solver % 1 or not 1 <= solver <= MOST_SOLVER_ITERATIONS:
+        raise YarsError(f'The robot file {path} says that its simulator has {given} solver iterations ("iterations" of "solver"). It must be a whole number from 1 to {MOST_SOLVER_ITERATIONS}.')
+    return Rates(decisions, int(physics), int(solver))
+
+
+def _with(d: dict, element: str, value: dict) -> dict:
+    """The same with this element in its explicit form, at its old place. Its shorthands go, so that nothing is said twice."""
+    out = {}
+    for k, v in d.items():
+        if k == element or k.startswith(f"{element}_"):
+            out[element] = value
+        else:
+            out[k] = v
+    return out | {element: value}
+
+
+def _set_solver(whole: dict, iterations: int) -> None:
+    simulator = inside(whole["yars"], "simulator")
+    whole["yars"] = _with(whole["yars"], "simulator", _with(simulator, "solver", inside(simulator, "solver") | {"iterations": iterations}))
+
+
+def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[list[Value], list[Value], float]:
+    """What the robot reports, what it can be told, and how often per second. From its file, without YARS. `build` may change the robot first."""
+    whole, robot = _open(path, build)
+    rates = _rates(path, whole, robot)
     sensors, motors = [], []
     for s in robot.get("sensors", []):
         if "coordinates" in s:
@@ -127,7 +187,7 @@ def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[li
         if not ranges and m.get("mode", "active") == "active":
             ranges = [_motor(m)]
         motors += _named(m["name"], ranges, "percent" if any(a.get("type") == "force" for a in axes) else "degrees")
-    return sensors, motors, float(robot.get("controller", {}).get("frequency", 100))
+    return sensors, motors, rates.decisions
 
 
 def _resolve(value, base: Path):
@@ -146,6 +206,7 @@ def _text(s: str) -> bytes:
 
 
 ACTUATORS, SENSORS, RESET, CONFIGURATION = map(_text, ("ACTUATORS", "SENSORS", "RESET", "CONFIGURATION"))
+SET_SOLVER, GET_SOLVER = map(_text, ("SET SOLVER ITERATIONS", "GET SOLVER ITERATIONS"))
 _running: weakref.WeakSet[Yars] = weakref.WeakSet()
 
 
@@ -158,23 +219,29 @@ def _close_all() -> None:
 class Yars:
     """One running YARS with one robot. Not for several threads."""
 
-    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing, film: str | Path = "", film_every: int = 1, camera: tuple | None = None, iterations: int = 0, alter: Callable[[dict], None] = _nothing):
+    def __init__(self, robot: str | Path, window: bool = False, geometry: str = "960x600+60+60", timeout: float = 20, program: str | Path | None = None, build: Callable[[dict], None] = _nothing, film: str | Path = "", film_every: int = 1, camera: tuple | None = None, solver_iterations: int = 0, alter: Callable[[dict], None] = _nothing):
         self.window, self.timeout = window, timeout
         self._process: subprocess.Popen | None = None
         self._guard: subprocess.Popen | None = None
         self._socket: socket.socket | None = None
         self._said: deque[str] = deque(maxlen=12)
         self._ports: queue.Queue[int | None] = queue.Queue()
+        self._solver_said: list[int] = []
         path, robot = Path(program) if program else find_yars(), Path(robot).resolve()
         self.sensors, self.motors, self.steps_per_second = read_robot(robot, build)
+        rates = read_rates(robot, build)
+        if not rates.physics:  # YARS crashes, or says something else
+            raise YarsError(f'The robot file {robot} does not say how many physics steps a second has. "simulator" needs a "frequency", for example 200.')
+        self._robot_solver_iterations = rates.solver_iterations
+        self.solver_iterations = solver_iterations or self._robot_solver_iterations  # how often the solver goes over all joints and contacts within one physics step; most of the time goes there
         self._folder = Path(tempfile.mkdtemp(prefix="polar-yars-"))
         try:
             file = self._folder / robot.name
             whole = json.loads(robot.read_text())
             first = whole["yars"]["robots"][0]
             build(first.get("robot", first))
-            if iterations:  # how often YARS goes over all joints and contacts in each step of its physics; most of its time goes there
-                whole["yars"].setdefault("simulator", {})["solver_iterations"] = iterations
+            if solver_iterations:
+                _set_solver(whole, solver_iterations)
             alter(whole)  # for a test under other conditions; sensors and motors must stay the same
             if film:
                 whole["yars"].get("screens", {}).get("screen", {}).pop("osd", None)  # no clock in the picture
@@ -190,6 +257,8 @@ class Yars:
             self._start(command, self._stage(home, robot) if window else home)
             self._connect()
             self._check(self._configuration())
+            if self._solver_said and self._solver_said[-1] != self.solver_iterations:
+                raise YarsError(f"The robot file asks for {self.solver_iterations} solver iterations, but YARS says that it uses {self._solver_said[-1]}.")
             self._send = bytearray(ACTUATORS + b"D" + struct.pack("<i", len(self.motors)) + bytes(8 * len(self.motors)) + SENSORS)
             at = len(ACTUATORS) + 5  # the commands are written straight into the message
             self._commands = np.frombuffer(memoryview(self._send)[at : at + 8 * len(self.motors)], "<f8")
@@ -220,6 +289,23 @@ class Yars:
         self.step(np.zeros(len(self.motors)))
         self._restart()
         return self.sense()
+
+    @property
+    def takes_solver_iterations(self) -> bool:
+        """Whether the number can change while it works. An older YARS has to be started again for that."""
+        return bool(self._solver_said)
+
+    def set_solver_iterations(self, iterations: int) -> None:
+        """From the next physics step on, also after a reset. 0: as the robot file says."""
+        iterations = iterations or self._robot_solver_iterations
+        if not self.takes_solver_iterations:
+            raise YarsError("This is an older YARS. It cannot change its solver iterations while it works.")
+        self._write(SET_SOLVER + b"i" + struct.pack("<i", iterations) + GET_SOLVER)  # the answer shows that it has taken the number
+        answer = bytearray(5)
+        self._read(memoryview(answer))
+        if answer != b"i" + struct.pack("<i", iterations):
+            raise self._problem("YARS did not take the solver iterations")
+        self.solver_iterations = iterations
 
     def _restart(self) -> None:
         self._write(RESET + ACTUATORS + b"D" + struct.pack("<i", len(self.motors)) + bytes(8 * len(self.motors)))
@@ -283,7 +369,7 @@ class Yars:
         # Without Python, YARS would wait for commands for ever and keep a processor busy. This small helper ends it as
         # soon as Python is gone, for whatever reason, because then its input ends.
         self._guard = subprocess.Popen(["/bin/sh", "-c", f"read x; kill -9 {self._process.pid} 2>/dev/null"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        self._reader = threading.Thread(target=_listen, args=(self._process.stdout, self._said, self._ports), daemon=True)
+        self._reader = threading.Thread(target=_listen, args=(self._process.stdout, self._said, self._ports, self._solver_said), daemon=True)
         self._reader.start()
 
     def _connect(self) -> None:
@@ -393,13 +479,15 @@ def _shapes(value) -> list[dict]:
     return [s for v in value for s in _shapes(v)] if isinstance(value, list) else []
 
 
-def _listen(output, said: deque, ports: queue.Queue) -> None:
-    """Reads all that YARS prints, so that it never has to wait, and finds the numbers of the ports."""
+def _listen(output, said: deque, ports: queue.Queue, solver: list) -> None:
+    """Reads all that YARS prints, so that it never has to wait, and finds the numbers of the ports and of the solver iterations."""
     try:
         for line in output:
             line = line.decode(errors="replace").rstrip()
             if m := PORT.search(line):
                 ports.put(int(m[1]))
+            elif m := SOLVER.fullmatch(line.strip()):
+                solver.append(int(m[1]))
             elif line:
                 said.append(line)
     except ValueError:
