@@ -31,6 +31,7 @@ from polar.body import inside, number
 
 PORT = re.compile(r"--> port (\d+) opened")
 SOLVER = re.compile(r"solver iterations (\d+)")  # an older YARS does not say this
+GUIDES = "takes targets and paths"  # an older YARS cannot show where a robot shall go
 MOST_SOLVER_ITERATIONS = 10_000
 AXES = "xyz"
 
@@ -208,6 +209,7 @@ def _text(s: str) -> bytes:
 
 ACTUATORS, SENSORS, RESET, CONFIGURATION = map(_text, ("ACTUATORS", "SENSORS", "RESET", "CONFIGURATION"))
 SET_SOLVER, GET_SOLVER = map(_text, ("SET SOLVER ITERATIONS", "GET SOLVER ITERATIONS"))
+SET_TARGET, SET_PATH = map(_text, ("SET TARGET", "SET PATH"))
 _running: weakref.WeakSet[Yars] = weakref.WeakSet()
 
 
@@ -228,6 +230,7 @@ class Yars:
         self._said: deque[str] = deque(maxlen=12)
         self._ports: queue.Queue[int | None] = queue.Queue()
         self._solver_said: list[int] = []
+        self._guides: list[str] = []  # what it said about it
         path, robot = Path(program) if program else find_yars(), Path(robot).resolve()
         self.sensors, self.motors, self.steps_per_second = read_robot(robot, build)
         rates = read_rates(robot, build)
@@ -308,6 +311,18 @@ class Yars:
             raise self._problem("YARS did not take the solver iterations")
         self.solver_iterations = iterations
 
+    def show_target(self, vx: float, vy: float, direction: float) -> None:
+        """An arrow on the ground for the wanted velocity in m/s and a ring with a tip for the wanted direction of the front in degrees. Only in a window; the robot does not notice it."""
+        self._show(SET_TARGET, (vx, vy, direction))
+
+    def show_path(self, points: np.ndarray) -> None:
+        """A line on the ground through these points, (n, 2) in m. Until the next reset."""
+        self._show(SET_PATH, np.asarray(points, float).ravel())
+
+    def _show(self, command: bytes, values) -> None:
+        if self.window and self._guides:
+            self._write(command + b"D" + struct.pack(f"<i{len(values)}d", len(values), *values))
+
     def _restart(self) -> None:
         self._write(RESET + ACTUATORS + b"D" + struct.pack("<i", len(self.motors)) + bytes(8 * len(self.motors)))
         self._socket.close()
@@ -370,7 +385,7 @@ class Yars:
         # Without Python, YARS would wait for commands for ever and keep a processor busy. This small helper ends it as
         # soon as Python is gone, for whatever reason, because then its input ends.
         self._guard = subprocess.Popen(["/bin/sh", "-c", f"read x; kill -9 {self._process.pid} 2>/dev/null"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        self._reader = threading.Thread(target=_listen, args=(self._process.stdout, self._said, self._ports, self._solver_said), daemon=True)
+        self._reader = threading.Thread(target=_listen, args=(self._process.stdout, self._said, self._ports, self._solver_said, self._guides), daemon=True)
         self._reader.start()
 
     def _connect(self) -> None:
@@ -480,7 +495,7 @@ def _shapes(value) -> list[dict]:
     return [s for v in value for s in _shapes(v)] if isinstance(value, list) else []
 
 
-def _listen(output, said: deque, ports: queue.Queue, solver: list) -> None:
+def _listen(output, said: deque, ports: queue.Queue, solver: list, guides: list) -> None:
     """Reads all that YARS prints, so that it never has to wait, and finds the numbers of the ports and of the solver iterations."""
     try:
         for line in output:
@@ -489,6 +504,8 @@ def _listen(output, said: deque, ports: queue.Queue, solver: list) -> None:
                 ports.put(int(m[1]))
             elif m := SOLVER.fullmatch(line.strip()):
                 solver.append(int(m[1]))
+            elif line == GUIDES:
+                guides.append(line)
             elif line:
                 said.append(line)
     except ValueError:

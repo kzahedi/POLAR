@@ -125,7 +125,7 @@ class Humanoid(Task):
         self.angles = self.sensors[self._joints] * self._degrees
         self.moved = np.zeros(len(self._all))
         self.stood = [True, True]
-        self.landings: list[tuple[int, float, float]] = []  # foot, time, place
+        self.landings: list[tuple] = []  # foot, time, place and the direction of walking
         self.standing = [0, 0, 0]  # steps with no, one and both feet on the ground
         self.slid = self.gone = self.effort_sum = self.far = 0.0
         self.high = [0.0, 0.0]
@@ -153,6 +153,11 @@ class Humanoid(Task):
             self.edges = edges
         self.slide = np.hypot(*(edges - self.edges)[(0, 1), lower].T) * self.steps_per_second  # m/s
         self.feet, self.edges = feet, edges
+        self.aim()
+
+    def aim(self) -> None:
+        """Where it shall go now: `to`, a direction of length 1, and `off`, how far its front is turned away from where it shall point, in degrees. Here straight on, along x."""
+        self.to, self.off = (1.0, 0.0), self.yaw
 
     def after_step(self) -> None:
         self._read()
@@ -163,21 +168,23 @@ class Humanoid(Task):
         self.unlike = float(np.sqrt(np.mean((angles[self._moved][self._like] - self.person()[self._like]) ** 2)))  # degrees
         arms = angles[self._moved][self._arms]
         self.arms_off = np.sqrt(np.mean((arms - self.person()[self._arms]) ** 2, 1)).tolist()  # degrees, for swing, spread and elbow
-        self.pace += 0.04 * (self.vx - self.pace)  # about half a second
-        self.aside += 0.04 * (self.vy - self.aside)
+        c, s = self.to
+        self.along, across = self.vx * c + self.vy * s, self.vy * c - self.vx * s
+        self.pace += 0.04 * (self.along - self.pace)  # about half a second
+        self.aside += 0.04 * (across - self.aside)
         self.effort_now = float(np.mean(self.commands[self._moved] ** 2))
         if self.time > 2:
             self.standing[sum(self.down)] += 1
             self.far += self.unlike
             self.leans.append(self.lean)
             self.swings.append(arms[0].tolist())
-            self.gone += abs(self.vx) / self.steps_per_second
+            self.gone += hypot(self.vx, self.vy) / self.steps_per_second
             self.slid += sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / self.steps_per_second
         for i in (0, 1):
             self.high[i] = max(self.high[i], float(self.bottom[i]))
             if self.down[i] and not self.stood[i] and self.high[i] > 0.01:  # a foot that only trembles does not step
                 if self.time > 2:
-                    self.landings.append((i, self.time, float(self.feet[i, 0])))
+                    self.landings.append((i, self.time, float(self.feet[i, 0]), float(self.feet[i, 1]), self.to))
                     self.lifts.append(self.high[i])
                 self.high[i] = 0.0
             self.stood[i] = self.down[i]
@@ -194,7 +201,7 @@ class Humanoid(Task):
 
     @observation(-60, 60, "degrees")
     def turned(self) -> float:
-        return self.yaw
+        return self.off
 
     @observation(-2, 2, "m/s")
     def speed_forward(self) -> float:
@@ -231,7 +238,7 @@ class Humanoid(Task):
     @reward(1.5)
     def forward(self) -> float:
         """Speed straight on, 1 at the top speed. Faster brings nothing more, and from a quarter above it less again. Backwards is below 0."""
-        v = self.vx / self.top_speed
+        v = self.along / self.top_speed
         return max(-1.0, min(1.0, v) - max(0.0, v - 1.25))
 
     @reward(1.0)
@@ -266,7 +273,7 @@ class Humanoid(Task):
     @reward(-0.5)
     def off_course(self) -> float:
         """Turned away from straight on, or drifting sideways."""
-        return min(1.0, abs(self.yaw) / 30) / 2 + min(1.0, abs(self.aside) / 0.3 + abs(self.y - self.y0) / 2) / 2
+        return min(1.0, abs(self.off) / 30) / 2 + min(1.0, abs(self.aside) / 0.3 + abs(self.y - self.y0) / 2) / 2
 
     @reward(-0.3)
     def rocking_body(self) -> float:
@@ -301,7 +308,7 @@ class Humanoid(Task):
 
     @end
     def turned_round(self) -> bool:
-        return abs(self.yaw) > 60
+        return abs(self.off) > 60
 
     @end
     def walked_backwards(self) -> bool:
@@ -322,7 +329,7 @@ class Humanoid(Task):
     @measure(0, 1, "m", goal=(0.45, None), name="Step length")
     def step_length(self) -> float:
         """How far one foot lands in front of the other. In people about 0.4 of their height, here 0.7 m."""
-        steps = [b[2] - a[2] for a, b in zip(self.landings, self.landings[1:]) if a[0] != b[0]]
+        steps = [(b[2] - a[2]) * b[4][0] + (b[3] - a[3]) * b[4][1] for a, b in zip(self.landings, self.landings[1:]) if a[0] != b[0]]
         return float(np.mean(steps)) if steps else float("nan")
 
     @measure(0, 1, goal=(0.15, 0.35), name="Both feet on the ground")

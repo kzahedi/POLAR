@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import math
 import os
@@ -66,16 +67,21 @@ class Policy:
 
     def save(self, path: str | Path) -> None:
         """Written to a new file first, so that nobody reads half a policy."""
+        path = Path(path)
+        new = path.with_name(path.name + ".new")
+        new.write_bytes(self.packed())
+        os.replace(new, path)
+
+    def packed(self) -> bytes:
+        """What is in its file."""
         arrays = {n: getattr(self, n) for n in NUMBERS}
         for name, layers in (("net", self._net), ("critic", self._critic), ("head", [self._spread_head] if self._spread_head else [])):
             for i, (w, b) in enumerate(layers):
                 arrays[f"{name} {i} weights"], arrays[f"{name} {i} bias"] = w, b
         about = {n: getattr(self, n) for n in NAMES + PLAIN}
-        path = Path(path)
-        new = path.with_name(path.name + ".new")
-        with open(new, "wb") as f:
-            np.savez(f, about=np.array(json.dumps(about)), **arrays)
-        os.replace(new, path)
+        file = io.BytesIO()
+        np.savez(file, about=np.array(json.dumps(about)), **arrays)
+        return file.getvalue()
 
     @classmethod
     def load(cls, path: str | Path) -> Policy:
@@ -85,6 +91,25 @@ class Policy:
         layers = lambda name: [(a[f"{name} {i} weights"], a[f"{name} {i} bias"]) for i in range(len(a)) if f"{name} {i} weights" in a]
         return cls(layers=layers("net"), critic=layers("critic"), spread_head=(layers("head") or [None])[0], q_values=a["q_values"], seen=a["seen"],
                    spread=a["spread"], mean_seen=a["mean_seen"], spread_seen=a["spread_seen"], **about)
+
+    def with_inputs(self, names: Sequence[str]) -> Policy:
+        """A copy that sees these observations, in this order. Those that it does not know yet have no effect until it learns what they are for, so it acts as before."""
+        if gone := [n for n in self.observation_names if n not in names]:
+            raise ValueError(f"The policy needs {', '.join(gone)}.")
+        new, places, old = copy.copy(self), [list(names).index(n) for n in self.observation_names], len(self.observation_names)
+
+        def wider(layers: list[Layer]) -> list[Layer]:
+            if not layers:
+                return layers
+            w, b = layers[0]
+            more = np.zeros((len(names) + len(w) - old, w.shape[1]), np.float32)  # a critic may see the action behind them
+            more[places], more[len(names) :] = w[:old], w[old:]
+            return [(more, b.copy()), *layers[1:]]
+
+        new.observation_names, new._net, new._critic, new._last_z = list(names), wider(self._net), wider(self._critic), None
+        new.mean_seen, new.spread_seen = np.zeros(len(names), np.float32), np.full(len(names), 0.5, np.float32)  # usual for values within -1..1
+        new.mean_seen[places], new.spread_seen[places] = self.mean_seen, self.spread_seen
+        return new
 
     # --- acting ---
 

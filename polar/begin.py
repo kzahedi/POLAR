@@ -56,6 +56,11 @@ class Start:
     def name(self) -> str:
         return f'update {self.says["update"]} of {self.says["run"]}'
 
+    def sees(self, names: list[str]) -> None:
+        """For a task that observes more than the one in which it was learned."""
+        self.policy, self.state = self.policy.with_inputs(names), None
+        self.data = self.policy.packed()
+
     def read_more(self, method: type) -> None:
         """What only the saved state of the run knows, if it still belongs to this policy."""
         if self.state is None or not self.state.exists() or method.more_from.__func__ is _base().more_from.__func__:
@@ -258,6 +263,10 @@ def _begin_with(p: Plan, method: type, given: set) -> None:
     """Nothing is copied from a teacher any more, and a critic that is new must not spoil the policy."""
     config, start = p.config, p.start
     config["from"] = start.says
+    names, has = [c.name for c in p.info.observations], start.policy.observation_names
+    if len(names) > len(has) and set(has) < set(names) and start.policy.kind != "table":
+        start.sees(names)
+        p.notes.append(f"The policy does not know {', '.join(n for n in names if n not in has)} yet. They have no effect at first, so it begins with what it can do and learns what they are for.")
     settings = config["method"]["settings"]
     if settings.get("pretrain_steps"):
         if "pretrain_steps" in given:

@@ -1,0 +1,161 @@
+"""The humanoid robot walks along a path that is painted on the ground, at a wanted speed. It needs to walk already, so begin with a policy of the task humanoid."""
+
+from math import atan2, ceil, cos, degrees, exp, hypot, pi, radians, sin
+
+import numpy as np
+
+from polar.api import Setting
+from polar.task import end, measure, observation, reward
+from polar.tasks.humanoid.task import Humanoid
+
+STEP = 0.05  # m between two points of a path
+
+
+def turned_by(a: float, b: float) -> float:
+    """From b to a in degrees, -180 to 180."""
+    return (a - b + 180) % 360 - 180
+
+
+class OnAPath(Humanoid):
+    """A humanoid robot follows a path. In each moment it is told a wanted velocity and a wanted direction of its front; YARS shows them as an arrow and a ring on the ground."""
+
+    name = "humanoid path"
+    settings = (
+        *Humanoid.settings,
+        Setting("path", "choice", "chance", "chance: another winding path in each episode, for learning. The others are to look at what it can do", choices=("chance", "straight", "circle", "eight", "slalom"), live=False),
+        Setting("narrowest", "number", 2.0, "Radius of the narrowest curves. People slow down below about 1.5 m", 0.5, 20, unit="m", live=False),
+        Setting("slowest", "number", 0.7, "The wanted speed changes every few seconds between this and the top speed", 0.1, 4, unit="m/s", live=False),
+        Setting("look_ahead", "number", 0.7, "It is sent to the point of the path that is this far in front of it. Small values bring it back to the path sooner, but make it sway", 0.1, 5, unit="m", live=False),
+    )
+    mirrored = (*Humanoid.mirrored, "wanted speed sideways", "wanted turning")
+
+    # ---- The path
+
+    def begin(self) -> None:
+        self.way: np.ndarray | None = None
+        self.strayed = self.speed_off = 0.0
+        super().begin()
+        self.show_path(self.way[:: ceil(0.1 / STEP)])
+
+    def lay(self) -> None:
+        """The path begins under the robot and leads straight on at first."""
+        n = int((self.top_speed * self.seconds + 4) / STEP)
+        s, r = np.arange(n) * STEP, max(self.narrowest, 0.5)
+        if self.path == "straight":
+            bend = np.zeros(n)
+        elif self.path == "circle":
+            bend = np.full(n, 1 / r)
+        elif self.path == "eight":
+            bend = np.where((s - 1) % (4 * pi * r) < 2 * pi * r, 1 / r, -1 / r)
+        elif self.path == "slalom":
+            bend = np.sin((s - 1) / r) / r
+        else:
+            corners = np.cumsum(np.r_[1.0, self.rng.uniform(1, 4, n // 20)])
+            bend = np.interp(s, corners, self.rng.uniform(-1, 1, len(corners)) / r)
+        bend = np.where(s < 1, 0, bend)
+        wide = int(0.6 / STEP)  # nobody can change from a curve to the left to one to the right at once
+        bend = np.convolve(np.pad(bend, wide // 2, mode="edge"), np.full(wide + 1, 1 / (wide + 1)), "valid")
+        a = np.cumsum(bend) * STEP
+        self.bend, self.heading = bend, np.degrees(a)
+        self.way = np.array([self.x, self.y]) + np.cumsum(np.stack([np.cos(a), np.sin(a)], 1) * STEP, 0) - [STEP, 0]
+        self.at = 0
+        self.wanted_speed = self.next_speed = self.any_speed()
+        self.change = self.rng.uniform(3, 6)
+
+    def any_speed(self) -> float:
+        return self.rng.uniform(min(self.slowest, self.top_speed), self.top_speed) if self.path == "chance" else self.top_speed
+
+    def aim(self) -> None:
+        if self.way is None:
+            self.lay()
+        near = slice(max(0, self.at - 10), self.at + 20)  # it may cross its own path
+        self.at = near.start + int(np.argmin(np.hypot(*(self.way[near] - (self.x, self.y)).T)))
+        a, (px, py) = radians(self.heading[self.at]), self.way[self.at]
+        self.beside = (self.y - py) * cos(a) - (self.x - px) * sin(a)  # m, to the left of the path
+        gx, gy = self.way[min(self.at + round(self.look_ahead / STEP), len(self.way) - 1)] - (self.x, self.y)
+        long = hypot(gx, gy) or 1.0
+        self.to = gx / long, gy / long
+        self.front = float(self.heading[min(self.at + 4, len(self.way) - 1)])  # a little ahead, as people look into a curve
+        self.off = turned_by(self.yaw, self.front)
+        if self.time >= self.change:
+            self.next_speed, self.change = self.any_speed(), self.time + self.rng.uniform(3, 6)
+        self.wanted_speed += 0.03 * (self.next_speed - self.wanted_speed)
+        self.show_target(self.wanted_speed * self.to[0], self.wanted_speed * self.to[1], self.front)
+
+    def after_step(self) -> None:
+        super().after_step()
+        if self.time > 2:
+            self.strayed += abs(self.beside)
+            self.speed_off += abs(self.pace - self.wanted_speed)
+
+    # ---- What it is told, from its own point of view
+
+    def _wanted(self) -> tuple[float, float]:
+        a = radians(self.yaw)
+        x, y = self.to
+        return self.wanted_speed * (x * cos(a) + y * sin(a)), self.wanted_speed * (y * cos(a) - x * sin(a))
+
+    @observation(-2, 2, "m/s")
+    def wanted_speed_forward(self) -> float:
+        return self._wanted()[0]
+
+    @observation(-1, 1, "m/s")
+    def wanted_speed_sideways(self) -> float:
+        return self._wanted()[1]
+
+    @observation(-1, 1, "rad/s")
+    def wanted_turning(self) -> float:
+        """What the curve asks for."""
+        return self.wanted_speed * float(self.bend[min(self.at + 4, len(self.bend) - 1)])
+
+    # ---- Reward: what is different from walking straight on
+
+    @reward(1.5)
+    def forward(self) -> float:
+        """How close the speed in the wanted direction is to the wanted one, over about half a second: 1 for the same, 0 if it is half as quick or half as quick again."""
+        return max(-1.0, 1 - 2 * abs(self.pace - self.wanted_speed) / self.wanted_speed)
+
+    @reward(0.8)
+    def on_the_path(self) -> float:
+        """How close it is to the path: 1 on it, 0.4 at 30 cm beside it."""
+        return exp(-((self.beside / 0.31) ** 2))
+
+    @reward(-0.5)
+    def off_course(self) -> float:
+        """Its front turned away from the wanted direction, or drifting sideways."""
+        return min(1.0, abs(self.off) / 30) / 2 + min(1.0, abs(self.aside) / 0.3) / 2
+
+    @reward(-30)
+    def failed(self) -> float:
+        """1 in the step in which it falls, turns round, walks backwards or loses the path."""
+        return float(self.fell() or self.turned_round() or self.walked_backwards() or self.lost_the_path())
+
+    # ---- End of an episode
+
+    @end
+    def walked_backwards(self) -> bool:
+        return self.time > 3 and self.pace < -0.2
+
+    @end
+    def lost_the_path(self) -> bool:
+        return abs(self.beside) > 1.5
+
+    # ---- Measures
+
+    @measure(0, 2, "m/s", goal=(0.6, None), name="Speed")
+    def speed(self) -> float:
+        """Average speed along the path"""
+        return self.at * STEP / self.time if self.time else float("nan")
+
+    @measure(0, 0.5, "m", goal=(None, 0.15), name="Distance from the path")
+    def distance(self) -> float:
+        """How far the middle of the pelvis is beside the path, on average. A walking person sways by 2 to 3 cm to each side"""
+        return self.strayed / sum(self.standing) if sum(self.standing) else float("nan")
+
+    @measure(0, 0.5, "m/s", goal=(None, 0.1), name="Difference from the wanted speed")
+    def speed_difference(self) -> float:
+        """On average"""
+        return self.speed_off / sum(self.standing) if sum(self.standing) else float("nan")
+
+    def more_signals(self) -> dict[str, float]:
+        return super().more_signals() | {"beside the path": float(self.beside), "wanted speed": float(self.wanted_speed), "wanted direction": self.front}

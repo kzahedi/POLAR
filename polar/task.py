@@ -187,6 +187,16 @@ class Task:
         self.commands = np.asarray(commands, float)
         self.sensors = self._yars.step(self._to_yars(self.commands))
 
+    def show_target(self, vx: float, vy: float, direction: float) -> None:
+        """Shows on the ground where the robot shall go: the wanted velocity in m/s as an arrow, and where its front shall point, in degrees. Only for the eye; the policy needs its own observations."""
+        if self._yars:
+            self._yars.show_target(vx, vy, direction)
+
+    def show_path(self, points: np.ndarray) -> None:
+        """Shows a line on the ground through these points, (n, 2) in m. For begin, because it is gone after each episode."""
+        if self._yars:
+            self._yars.show_path(points)
+
     # -- Inside
 
     def __init__(self, settings: dict | None = None):

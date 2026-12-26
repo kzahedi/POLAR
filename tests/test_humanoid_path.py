@@ -1,0 +1,86 @@
+"""The path task: whether what the robot is told fits to the path, without YARS; and with it, that the marks do not change the robot."""
+
+import os
+
+import numpy as np
+import pytest
+
+from polar.losses import Mirror, find_mirror
+from polar.policy import Policy
+from polar.task import describe, load_task, make_env
+
+TASK, WALK = load_task("humanoid_path"), load_task("humanoid")
+REAL = pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
+
+
+def on(path: str, seed: int = 0, **settings):
+    t = TASK({"path": path} | settings)
+    t.rng = np.random.default_rng(seed)
+    t.x, t.y, t.yaw, t.pace, t.aside, t.way, t.steps = 0.3, -0.2, 0.0, 0.0, 0.0, None, 0
+    t.aim()
+    return t
+
+
+def test_it_sees_all_that_the_walking_robot_sees_and_what_it_is_told():
+    walk, path = ([c.name for c in describe(t).observations] for t in (WALK, TASK))
+    assert [n for n in path if n not in walk] == ["wanted speed forward", "wanted speed sideways", "wanted turning"]
+    assert set(walk) < set(path) and isinstance(find_mirror(describe(TASK)), Mirror)
+
+
+@pytest.mark.parametrize("path", ["chance", "straight", "circle", "eight", "slalom"])
+def test_a_path_is_smooth_begins_under_the_robot_and_is_not_narrower_than_said(path):
+    for seed in range(5):
+        t = on(path, seed)
+        steps = np.diff(t.way, axis=0)
+        assert t.way[0] == pytest.approx([0.3, -0.2], abs=0.01) and np.hypot(*steps.T) == pytest.approx(0.05)
+        assert np.abs(t.bend).max() <= 1 / t.narrowest + 1e-9
+        assert np.hypot(*np.diff(t.way[[0, -1]], axis=0)[0]) > 0 and len(t.way) * 0.05 > t.top_speed * t.seconds + 3
+
+
+def test_one_who_does_what_it_is_told_stays_on_the_path():
+    for path in ("chance", "eight", "slalom"):
+        t, far = on(path, 3), []
+        for t.steps in range(1, 1000):
+            forward, aside = t.wanted_speed_forward() / 50, t.wanted_speed_sideways() / 50
+            a = np.radians(t.yaw)
+            t.x, t.y = t.x + forward * np.cos(a) - aside * np.sin(a), t.y + forward * np.sin(a) + aside * np.cos(a)
+            t.yaw = (t.yaw - np.clip(t.off, -2, 2) + 180) % 360 - 180
+            t.aim()
+            far.append(abs(t.beside))
+            assert 0.69 < t.wanted_speed <= 1.1 and np.hypot(*t.to) == pytest.approx(1)
+        assert max(far) < 0.15 and t.at * 0.05 > 12
+
+
+def test_left_and_right():
+    t = on("straight")
+    t.y += 0.4  # to the left of it
+    t.aim()
+    assert t.beside == pytest.approx(0.4) and t.wanted_speed_sideways() < 0 < t.wanted_speed_forward()
+    t.yaw = 20.0
+    t.aim()
+    assert t.off == pytest.approx(20) and on("circle").heading[-1] > 90
+
+
+def test_a_policy_with_more_inputs_acts_as_before():
+    rng, names = np.random.default_rng(0), ["a", "b"]
+    p = Policy("gaussian", names, ["x"], layers=[(rng.normal(size=(2, 4)), rng.normal(size=4)), (rng.normal(size=(4, 1)), np.zeros(1))], critic=[(rng.normal(size=(2, 1)), np.ones(1))], mean_seen=[1, 2], spread_seen=[3, 4])
+    more = p.with_inputs(["b", "new", "a"])
+    for a, b, c in rng.normal(size=(5, 3)):
+        assert more.act(np.array([b, c, a]), explore=False)[0] == pytest.approx(p.act(np.array([a, b]), explore=False)[0])
+        assert more.value(np.array([b, c, a])) == pytest.approx(p.value(np.array([a, b])))
+    with pytest.raises(ValueError, match="needs b"):
+        p.with_inputs(["a", "c"])
+
+
+@REAL
+def test_the_real_robot_begins_on_its_path():
+    env = make_env(TASK, {"path": "eight"})
+    try:
+        env.reset(1)
+        for _ in range(50):
+            step = env.step(np.zeros(21))
+        t = env.task
+        assert not step.ended and abs(t.beside) < 0.05 and abs(t.off) < 5 and t.wanted_speed == pytest.approx(1.1)
+        assert np.isfinite(step.observation).all() and np.isfinite(step.rewards).all()
+    finally:
+        env.close()
