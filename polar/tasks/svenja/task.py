@@ -292,8 +292,17 @@ class Svenja(Task):
     @reward(1.6)
     def tripod_rhythm(self) -> float:
         """How well the feet stand and swing in two groups of three, in time with her clock. Counts only as far as she walks."""
-        # Standing still or stamping on the spot brings nothing. Holding one leg up all the time loses its share,
-        # and feet that tremble count as neither standing nor swinging.
+        # Standing still or stamping on the spot brings nothing.
+        return self._in_time() * min(1.0, max(0.0, self.pace / 0.3))
+
+    @reward(1.0, on=False)
+    def stepping_on_the_spot(self) -> float:
+        """The same rhythm, but it counts without walking, too: to learn how to lift and set down the feet before she walks."""
+        return self._in_time()
+
+    def _in_time(self) -> float:
+        """How many feet stand and swing when they should: 0 for half of them or fewer, 1 for all."""
+        # Holding one leg up all the time loses its share, and feet that tremble count as neither standing nor swinging.
         # A foot that should stand but is still in the air gets up to half, the more the lower it is: else she cannot
         # find out that it is on the right way before it touches the ground. One that lifts too early gets nothing.
         p, g, right = self.turn(self.rhythm), self.gait, 0.0
@@ -303,7 +312,7 @@ class Svenja(Task):
             elif not swings and not g.down[i] and (p + 0.5 * k - SWINGS[self.landing][i // 2][1]) % 1 < 0.3:
                 right += 0.5 * min(1.0, max(0.0, 1 - g.bottom[i] / 0.3))
         right /= 6
-        return max(0.0, 2 * right - 1) * min(1.0, max(0.0, self.pace / 0.3))
+        return max(0.0, 2 * right - 1)
 
     def _swings(self, p: float, pair: int) -> bool:
         """Each leg shall be in the air for about 0.4 of the time, in the middle of the first half of its round."""

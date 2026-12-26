@@ -283,6 +283,20 @@ def test_a_foot_that_lifts_too_early_earns_nothing_for_it():
         assert task.tripod_rhythm() == pytest.approx(2 / 3)
 
 
+def test_stepping_on_the_spot_counts_without_walking():
+    task = load_task("svenja")({})
+    task.gait, task.turn = walk(), lambda seconds: 0.7  # group 0 stands, group 1 is in the air
+    g = task.gait
+    g.since, g.down = [-1.0] * 6, [i in TRIPODS[0] for i in range(6)]
+    g.bottom = np.array([0.0 if d else 0.2 for d in g.down])
+    for pace, walking in ((0.0, 0), (0.15, 0.5), (0.5, 1)):
+        task.pace = pace
+        assert task.stepping_on_the_spot() == pytest.approx(1) and task.tripod_rhythm() == pytest.approx(walking)
+    g.down, g.bottom, task.pace = [True] * 6, np.zeros(6), 0.0  # she only stands
+    assert task.stepping_on_the_spot() == 0
+    assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "stepping on the spot").on, "a run asks for it, it is not a standard"
+
+
 def test_only_high_feet_cost():
     task = load_task("svenja")({})
     task.gait = walk()
