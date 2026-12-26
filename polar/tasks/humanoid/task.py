@@ -28,6 +28,11 @@ MOVES = (
 )
 
 
+def spread(values: list) -> float:
+    """From the lowest to the highest value, without the outer hundredths; the average if there are several columns."""
+    return float(np.mean(np.subtract(*np.percentile(np.array(values), (99, 1), 0)))) if len(values) > 50 else float("nan")
+
+
 class Humanoid(Task):
     """A humanoid with 31 joints walks straight on. It begins standing, with a network that knows nothing or that has copied a starting gait, and shall walk as a person does without falling."""
 
@@ -54,6 +59,7 @@ class Humanoid(Task):
         xyz = {"x": True, "y": True, "z": True}
         for s in SIDES:  # only for the reward and the measures; the policy does not see them
             robot["sensors"] += [{"#tag": "position", "name": f"place {s}", "object_name": f"{s} foot", "coordinates": xyz}, {"#tag": "orientation", "name": f"turn {s}", "object_name": f"{s} foot", "coordinates": xyz}]
+        robot["sensors"].append({"#tag": "orientation", "name": "turn torso", "object_name": "torso", "coordinates": xyz})
 
     def prepare(self) -> None:
         names = [v.name for v in self._motor_values]
@@ -67,13 +73,14 @@ class Humanoid(Task):
         self._contact = np.array([self.find(f"contact {s} foot")[0] for s in SIDES])
         self._feet = np.array([self.find(f"place {s} *") for s in SIDES])
         self._soles = np.array([self.find(f"turn {s} *") for s in SIDES])
+        self._torso = self.find("turn torso *")
         self._share = 1 - exp(-1 / (self.steps_per_second * self.smoothing)) if self.smoothing > 0 else 1.0
         self.prepare_curves()
 
     def prepare_curves(self) -> None:
         self._order = {name: i for i, (name, *_) in enumerate(MOVES)}
         self._like = np.array([[self._order[f"{s} {j}"] for j in ("hip pitch", "knee", "ankle pitch")] for s in SIDES])
-        self._arms = np.array([self._order[f"{s} {j}"] for s in SIDES for j in ("shoulder pitch", "elbow")])
+        self._arms = np.array([[self._order[f"{s} {j}"] for s in SIDES] for j in ("shoulder pitch", "shoulder roll", "elbow")])
         t = np.arange(200) / 2
         self._person = np.stack([np.interp(t, *np.array(c + ((100 + c[0][0], c[0][1]),), float).T) for c in CURVES.values()], 1)
 
@@ -86,8 +93,9 @@ class Humanoid(Task):
             hip, knee, ankle = self._person[round((p + 0.5 * i) % 1 * 200) % 200]
             out[legs] = -hip, knee, -ankle  # a pitch grows when the front goes down
             other = self._person[round((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0]
-            out[self._order[f"{SIDES[i]} shoulder pitch"]] = -0.8 * (other - 6)  # the arm swings with the leg of the other side
-            out[self._order[f"{SIDES[i]} elbow"]] = -20
+            swing = -0.8 * (other - 6)  # the arm swings with the leg of the other side
+            out[self._order[f"{SIDES[i]} shoulder pitch"]] = swing
+            out[self._order[f"{SIDES[i]} elbow"]] = -25 + 0.5 * swing  # and bends more in front of the body
         return out
 
     def _pull(self, places: np.ndarray) -> np.ndarray:
@@ -122,6 +130,8 @@ class Humanoid(Task):
         self.slid = self.gone = self.effort_sum = self.far = 0.0
         self.high = [0.0, 0.0]
         self.lifts: list[float] = []
+        self.leans: list[float] = []  # of the upper body, sideways, in degrees
+        self.swings: list[list[float]] = []  # of both shoulders, in degrees
         self._read(first=True)
 
     def _read(self, first: bool = False) -> None:
@@ -129,6 +139,7 @@ class Humanoid(Task):
         self.x, self.y, self.z = s[self._place]
         self.roll, self.pitch, self.yaw = s[self._tilt]
         self.vx, self.vy, self.vz = s[self._speed]
+        self.lean, self.bow = s[self._torso[:2]].tolist()
         feet, down = s[self._feet], (s[self._contact] > 0.5).tolist()
         self.down = down
         tilt = np.abs(np.radians(s[self._soles][:, :2]))
@@ -150,14 +161,16 @@ class Humanoid(Task):
         self.jerk = float(np.abs(moved - self.moved)[self._moved].mean()) * self.steps_per_second  # degrees per second
         self.angles, self.moved = angles, moved
         self.unlike = float(np.sqrt(np.mean((angles[self._moved][self._like] - self.person()[self._like]) ** 2)))  # degrees
-        arms = angles[self._moved][self._arms] - self.person()[self._arms]
-        self.arms_off = float(np.sqrt(np.mean(arms**2)))  # degrees
+        arms = angles[self._moved][self._arms]
+        self.arms_off = np.sqrt(np.mean((arms - self.person()[self._arms]) ** 2, 1)).tolist()  # degrees, for swing, spread and elbow
         self.pace += 0.04 * (self.vx - self.pace)  # about half a second
         self.aside += 0.04 * (self.vy - self.aside)
         self.effort_now = float(np.mean(self.commands[self._moved] ** 2))
         if self.time > 2:
             self.standing[sum(self.down)] += 1
             self.far += self.unlike
+            self.leans.append(self.lean)
+            self.swings.append(arms[0].tolist())
             self.gone += abs(self.vx) / self.steps_per_second
             self.slid += sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / self.steps_per_second
         for i in (0, 1):
@@ -226,10 +239,11 @@ class Humanoid(Task):
         """How close hips, knees and ankles are to those of a walking person at this moment of the stride: 1 for the same, 0.4 if they are 12 degrees off on average."""
         return exp(-((self.unlike / 12.5) ** 2))
 
-    @reward(0.4)
+    @reward(0.6)
     def swinging_arms(self) -> float:
-        """How close shoulders and elbows are to those of a walking person, whose arm swings forward with the leg of the other side: 1 for the same, 0.4 if they are 12 degrees off on average."""
-        return exp(-((self.arms_off / 12.5) ** 2))
+        """How close shoulders and elbows are to those of a walking person, whose arm swings forward with the leg of the other side: 1 for the same. Arms that hang still and straight bring nothing."""
+        swing, spread, elbow = self.arms_off
+        return max(-1.0, 1 - 0.5 * swing / 11 - 0.2 * spread / 8 - 0.3 * elbow / 25)
 
     @reward(0.6)
     def rhythm_of_steps(self) -> float:
@@ -258,6 +272,11 @@ class Humanoid(Task):
     def rocking_body(self) -> float:
         """How fast the body turns and moves up and down."""
         return min(1.0, float(np.abs(self.sensors[self._turning]).sum()) / 6 + abs(self.vz) / 1.5)
+
+    @reward(-0.8)
+    def swaying_upper_body(self) -> float:
+        """How far the chest leans to the side, or forward and back: 1 at 12 degrees to the side. In a walking person it stays within about 3."""
+        return min(1.0, abs(self.lean) / 12 + abs(self.bow - 2) / 40)
 
     @reward(-1.0)
     def effort(self) -> float:
@@ -325,6 +344,16 @@ class Humanoid(Task):
     def difference(self) -> float:
         """How far hips, knees and ankles are from the curves of a walking person, on average"""
         return self.far / sum(self.standing) if sum(self.standing) else float("nan")
+
+    @measure(0, 40, "degrees", goal=(None, 8), name="Swaying of the upper body")
+    def swaying(self) -> float:
+        """How far the chest leans from one side to the other. In a walking person about 5"""
+        return spread(self.leans)
+
+    @measure(0, 60, "degrees", goal=(20, None), name="Swing of the arms")
+    def arm_swing(self) -> float:
+        """How far the upper arms swing from back to front. In a walking person about 30"""
+        return spread(self.swings)
 
     # ---- The starting gait
 

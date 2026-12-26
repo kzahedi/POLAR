@@ -55,6 +55,7 @@ def test_a_foot_that_rolls_over_its_toes_does_not_slide():
     t = TASK()
     t._place, t._tilt, t._speed = np.arange(3), np.arange(3, 6), np.arange(6, 9)
     t._feet, t._soles, t._contact = np.array([[9, 10, 11], [12, 13, 14]]), np.array([[15, 16, 17], [18, 19, 20]]), np.array([21, 22])
+    t._torso = np.arange(3)
     for moves, slides in ((0.0, 0.0), (0.01, 0.5)):
         for k, pitch in enumerate((10.0, 12.0)):  # degrees; the toes of both feet stay at x = 1, or move by 1 cm
             a, t.sensors = np.radians(pitch), np.ones(23)
