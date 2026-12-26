@@ -272,12 +272,12 @@ class Runner:
     def _keep_policies(self, now: bool = False) -> None:
         folder, t = self.folder / "policies", time.monotonic()
         number = folder / f"{self.update:08d}.npz"
-        if now or (self.update % POLICY_UPDATES == 0 and t - self._policy_saved >= POLICY_SECONDS):
-            replace(number, self.policy.save)
-            self._policy_saved = t
         if t - self._last_written >= 1 or now:
             replace(folder / "last.npz", self.policy.save)
             self._last_written = t
+        if now or (self.update % POLICY_UPDATES == 0 and t - self._policy_saved >= POLICY_SECONDS):
+            replace(number, self.policy.save)
+            self._policy_saved = t
 
     # -- the work
 

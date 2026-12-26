@@ -290,3 +290,15 @@ def test_cut_and_thin_out(tmp_path):
     numbers = [int(p.stem) for p in left]
     assert len(numbers) == 12 and numbers[0] == 1 and numbers[-4:] == [37, 38, 39, 40]
     assert max(np.diff(numbers)) <= 9
+
+
+def test_the_newest_policy_is_there_before_a_numbered_one(tmp_path, monkeypatch):
+    """Else a person who sees that a run has a policy, and asks for the newest, is told that there is none."""
+    from types import SimpleNamespace
+
+    from polar.run import runner
+
+    written = []
+    monkeypatch.setattr(runner, "replace", lambda file, save: written.append(file.name))
+    runner.Runner._keep_policies(SimpleNamespace(folder=tmp_path, update=0, policy=SimpleNamespace(save=None), _policy_saved=0, _last_written=0), now=True)
+    assert written == ["last.npz", "00000000.npz"]
