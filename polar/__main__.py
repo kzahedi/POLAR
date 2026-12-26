@@ -59,6 +59,7 @@ def main(arguments: list[str] | None = None) -> int:
     video.add_argument("--fps", type=int, default=25, help="pictures per second (25)")
     video.add_argument("--views", nargs="+", default=["front", "side", "top"], choices=("front", "side", "top", "low"), help="one view, or three: a large one and two small ones (front side top)")
     video.add_argument("--slow", type=float, default=1.0, help="slow motion: 4 is four times slower (1)")
+    video.add_argument("--turns", type=float, default=0.5, help="how often the view \"low\" goes round the robot in each part, for example 0.1, 0.25, 1 or 2; 0: it stands still (0.5)")
     video.add_argument("--title", default="", help="the words at the top")
     test = commands.add_parser("test", help="test a policy, also with less friction or uphill", description="Lets a saved policy act without random tries and shows its measures. The result is kept with the run. Ctrl+C ends it.")
     test.add_argument("run", help="name of the run")

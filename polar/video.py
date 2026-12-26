@@ -33,7 +33,8 @@ LEGS = ("front left", "centre left", "rear left", "front right", "centre right",
 FIRST = ("front left", "centre right", "rear left")  # these three stand together in a tripod gait
 PAST = 8.0  # seconds that the steps go back
 VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((6.4, 5.2, 2.6), (0.0, 0.0, 0.8))}  # front: as the robot file has it
-ROUND = ("low",)  # these go once round the robot in each film; from high enough to see the ground turn, so nobody thinks that the robot turns
+ROUND = ("low",)  # these go round the robot; from high enough to see the ground turn, so nobody thinks that the robot turns
+TURNS = 0.5  # how often they go round it in each part, if nobody says it
 VIEW_NAMES = {"front": "from the front", "side": "from the side", "top": "from above", "low": "from low down"}
 FEW, BRIEF = 2, 4.0  # pictures for each second of a walk of which only one is wanted, and how long it is at most
 STRONGEST = 260  # connections that are drawn for each layer
@@ -93,12 +94,12 @@ class Wanted:
     explained: str = ""
 
 
-def camera(view: str, seconds: float) -> tuple | None:
+def camera(view: str, seconds: float, turns: float = TURNS) -> tuple | None:
     """Where it stands, what it looks at and, if it goes round the robot, how many degrees in each second of the walk."""
-    return (*VIEWS[view], 360 / seconds) if view in ROUND else VIEWS[view]
+    return (*VIEWS[view], 360 * turns / seconds) if view in ROUND else VIEWS[view]
 
 
-def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
+def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, turns: float = TURNS, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
     """Lets a policy walk, without exploration, and films it. Takes one simulator of a working run for that time. `told` hears how much is done, from 0 to 1."""
     from polar.task import load_task, make_env, settings_of
 
@@ -115,7 +116,7 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         tell(f"{run.name} is older than some settings of its task, these are as they were then: {new}")
     loan.take()
     try:
-        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=camera(view, seconds))
+        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=camera(view, seconds, turns))
         x = np.asarray(env.reset(seed), np.float32)
         names, layers, ground, ended = list(env.signals()), [], [], ""
         made = [_pictures(folder)]  # how many there are at the start and after each step
@@ -322,7 +323,8 @@ class Drawing:
         else:
             more = f"{part.practice:.1f} hours of practice"
         self._text(p, 1240, 58, now, 30, theme.TEXT, right=True, bold=True)
-        self._text(p, 1240, 92, more, 22, theme.MUTED, right=True)
+        if more != now:
+            self._text(p, 1240, 92, more, 22, theme.MUTED, right=True)
 
     def _steps(self, p, theme, step: int) -> None:
         """Bars while a foot stands. Now is on the right."""
@@ -451,7 +453,7 @@ def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[st
     return out
 
 
-def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, out: Path) -> None:
+def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, turns: float, out: Path) -> None:
     """Finds what would go wrong before anything is filmed."""
     if unknown := [v for v in views if v not in VIEWS]:
         raise Problem(f'There is no view "{unknown[0]}"; there are: {", ".join(VIEWS)}')
@@ -461,6 +463,8 @@ def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] 
         raise Problem("Film at least 3 seconds")
     if not 0.25 <= slow <= 8:
         raise Problem('"slow" must be from 0.25 to 8')
+    if not 0 <= turns <= 10:
+        raise Problem('"turns" must be from 0 to 10')
     if not 1 <= fps <= 100:
         raise Problem("Pictures per second must be from 1 to 100")
     if not parts:
@@ -477,12 +481,12 @@ def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] 
         raise Problem(str(e)) from None
 
 
-def shoot(part: Wanted, space: Path, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float = 1.0, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
+def shoot(part: Wanted, space: Path, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float = 1.0, turns: float = TURNS, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
     """Films one part from all views."""
     walks: list[Part] = []
     for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
         size = ALONE if len(views) == 1 else SMALL if v else LARGE
-        walks.append(film(part.run, part.policy if not walks else str(walks[0].file), seconds, fps, space / str(v), view=view, size=size, slow=slow, tell=tell if not v else lambda text: None, told=lambda share, v=v: told((v + share) / len(views))))
+        walks.append(film(part.run, part.policy if not walks else str(walks[0].file), seconds, fps, space / str(v), view=view, size=size, slow=slow, turns=turns, tell=tell if not v else lambda text: None, told=lambda share, v=v: told((v + share) / len(views))))
     if any(not np.array_equal(w.ground, walks[0].ground) for w in walks):
         raise Problem("The walk was not the same from each view. Try again, or with one view")
     shortest = min(len(w.pictures) for w in walks)
@@ -493,11 +497,11 @@ def shoot(part: Wanted, space: Path, seconds: float, fps: int, views: tuple[str,
     return walks[0]
 
 
-def still(wanted: Wanted, out: Path, title: str, seconds: float, views: tuple[str, ...] | list[str], slow: float, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
+def still(wanted: Wanted, out: Path, title: str, seconds: float, views: tuple[str, ...] | list[str], slow: float, turns: float, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
     """One picture from the first seconds of a part. The robot only walks for a moment and YARS takes few pictures, which is much quicker than the whole part."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with picture_space(out.parent) as space:
-        part = shoot(wanted, Path(space), min(seconds, BRIEF), FEW, views, tell=lambda text: None, told=lambda share: told(0, "filming", share))
+        part = shoot(wanted, Path(space), brief := min(seconds, BRIEF), FEW, views, turns=turns * brief / seconds, tell=lambda text: None, told=lambda share: told(0, "filming", share))
         part.slow = slow
         drawing = Drawing(title)
         drawing.begin(part)
@@ -524,13 +528,13 @@ def kept(wanted: list[Wanted]) -> Iterator[None]:
             lock.free()
 
 
-def produce(wanted: list[Wanted], target: Path, title: str, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, tell: Callable[[str], None] = print, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
+def produce(wanted: list[Wanted], target: Path, title: str, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float, turns: float, tell: Callable[[str], None] = print, told: Callable[[int, str, float], None] = lambda part, what, share: None) -> Path:
     """Films all parts and puts them together. `told` hears for each part "filming" or "drawing" and how much of it is done."""
     parts = []
     target.parent.mkdir(parents=True, exist_ok=True)
     with kept(wanted), picture_space(target.parent) as space:
         for k, one in enumerate(wanted):
-            parts.append(shoot(one, Path(space) / str(k), seconds, fps, views, slow, tell, lambda share, k=k: told(k, "filming", share)))
+            parts.append(shoot(one, Path(space) / str(k), seconds, fps, views, slow, turns, tell, lambda share, k=k: told(k, "filming", share)))
             told(k, "filmed", 1.0)
             tell(f"Filmed: {parts[-1].run}, update {parts[-1].version}, {len(parts[-1].pictures)} pictures" + (f", ended: {parts[-1].ended}" if parts[-1].ended else ""))
         return write(parts, target, title, fps, tell, lambda k, share: told(k, "drawing", share))
@@ -552,7 +556,7 @@ def read_part(commands: Commands, run: str, words: str) -> Wanted:
     return Wanted(*find(commands, other or run, number), caption, explained)
 
 
-def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
+def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, turns: float = TURNS, tell: Callable[[str], None] = print) -> Path:
     """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps=A sentence in the picture"."""
     commands = Commands()
     name = run if (lessons := commands.story(run)) else commands.path(run).name
@@ -563,5 +567,5 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
     else:
         wanted = [read_part(commands, run, words) for words in policies]
     target = Path(out).expanduser().resolve() if out else videos_folder(commands.folder) / f"{name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies) or 'all'}.mp4"
-    check(wanted, seconds, fps, views, slow, target)
-    return produce(wanted, target, title or f"{name} learns to walk", seconds, fps, views, slow, tell)
+    check(wanted, seconds, fps, views, slow, turns, target)
+    return produce(wanted, target, title or f"{name} learns to walk", seconds, fps, views, slow, turns, tell)

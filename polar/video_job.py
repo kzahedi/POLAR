@@ -37,13 +37,14 @@ def work_folder(commands: Commands) -> Path:
     return videos_folder(commands.folder) / ".work"
 
 
-def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps: int, views: list[str] | str | None, slow: float, title: str, out: str, preview: bool) -> dict:
+def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps: int, views: list[str] | str | None, slow: float, turns: float, title: str, out: str, preview: bool) -> dict:
     """Checks everything, starts the process and comes back as soon as it works."""
     from polar.run.changes import number
     from polar.video import check
 
     name, work = run if commands.story(run) else commands.path(run).name, work_folder(commands)
     seconds, slow, fps = number("seconds", seconds, 3, 600), number("slow", slow), number("fps", fps, whole=True)
+    turns = number("turns", turns)
     views = [views] if isinstance(views, str) else list(views or ("front", "side", "top"))
     if parts is None:
         parts = commands.suggest_parts(run)["parts"]
@@ -53,9 +54,9 @@ def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps:
     target = work / "preview.png" if preview else _target(videos_folder(commands.folder), out, name, [(w.run.name, w.policy) for w in wanted])
     if preview:
         target.unlink(missing_ok=True)
-    check(wanted, seconds, fps, views, slow, target)
+    check(wanted, seconds, fps, views, slow, turns, target)
     work.mkdir(parents=True, exist_ok=True)
-    _start({"work": str(work), "run": name, "title": title or f"{name} learns to walk", "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow,
+    _start({"work": str(work), "run": name, "title": title or f"{name} learns to walk", "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow, "turns": turns,
             "parts": [{"folder": str(w.run.resolve()), "policy": w.policy, "caption": w.caption, "explained": w.explained} for w in wanted]})
     return progress(commands)
 
@@ -287,9 +288,9 @@ def main() -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         tidy(target.parent)
         if given["preview"]:
-            video.still(parts[0], target, given["title"], given["seconds"], given["views"], given["slow"], report.told)
+            video.still(parts[0], target, given["title"], given["seconds"], given["views"], given["slow"], given["turns"], report.told)
         else:
-            video.produce(parts, target, given["title"], given["seconds"], given["fps"], given["views"], given["slow"], report.tell, report.told)
+            video.produce(parts, target, given["title"], given["seconds"], given["fps"], given["views"], given["slow"], given["turns"], report.tell, report.told)
         report.end("finished")
     except SystemExit:
         report.end("finished" if target.exists() else "cancelled")

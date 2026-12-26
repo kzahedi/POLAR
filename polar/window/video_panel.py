@@ -27,6 +27,7 @@ from polar.window.work import background
 
 BUSY = ("starting", "filming", "drawing")
 VIEWS = {"From the front": "front", "From the side": "side", "From above": "top", "From low down": "low"}
+TURNS = {"Stands still": 0.0, "0.1": 0.1, "0.25": 0.25, "0.5": 0.5, "1": 1.0, "2": 2.0}  # how often the view from low down goes round the robot
 STATES = {"waiting": "waits", "filming": "is filmed", "filmed": "filmed", "drawing": "is drawn", "finished": "ready"}
 LETTERS = {"caption": 48, "explained": 88}  # as many as there is room for in the picture
 AGAIN = 20.0  # seconds until the curve of a working run is worked out again
@@ -158,6 +159,12 @@ class VideoPanel(QWidget):
             box.currentIndexChanged.connect(lambda *_: self._changed())
         for box, tip in zip(self.views, ("The large picture", "Small, on the left", "Small, on the right")):
             box.setToolTip(tip)
+        self.turns = QComboBox()
+        self.turns.addItems(list(TURNS))
+        self.turns.setCurrentText("0.5")
+        self.turns.setAccessibleName("Turns of the camera")
+        self.turns.setToolTip("How often the view from low down goes round the robot in each part")
+        self.turns.currentIndexChanged.connect(lambda *_: self._changed())
         self.seconds, self.slow, self.fps = NumberEdit(12.0, 3, 600), NumberEdit(1.0, 0.25, 8), NumberEdit(25, 1, 100, whole=True)
         for field, says in ((self.seconds, "Seconds for each part"), (self.slow, "Slow motion"), (self.fps, "Pictures per second")):
             field.setFixedWidth(64)
@@ -169,13 +176,15 @@ class VideoPanel(QWidget):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
         small = row(*self.views[1:], gap=8)
-        lines = (("Title", self.words), ("File name", self.name), ("Views", row(self.kind, None)), ("Large picture", self.views[0]), ("Small pictures", small),
+        lines = (("Title", self.words), ("File name", self.name), ("Views", row(self.kind, None)), ("Large picture", self.views[0]), ("Small pictures", small), ("Turns of the camera", around := row(self.turns, around_robot := text("round the robot in each part", "small"), None)),
                  ("Seconds for each part", row(self.seconds, text("of walking", "small"), None)), ("Slow motion", row(self.slow, text("times slower", "small"), None)), ("Pictures per second", row(self.fps, None)))
         for i, (label, what) in enumerate(lines):
             head = text(label, "muted")
             form.addWidget(head, i, 0)
             if what is small:
                 self.small = head
+            if what is around:
+                self.around = (head, self.turns, around_robot)
             form.addWidget(what, i, 1) if isinstance(what, QWidget) else form.addLayout(what, i, 1)
         form.setColumnStretch(1, 1)
         form.setRowStretch(len(lines), 1)
@@ -510,6 +519,8 @@ class VideoPanel(QWidget):
         three = self.kind.value == "3"
         for part in (self.small, *self.views[1:]):
             part.setVisible(three)
+        for part in self.around:
+            part.setVisible("low" in self._views())
         wrong = ""
         for field, says in ((self.seconds, "Seconds for each part"), (self.slow, "Slow motion"), (self.fps, "Pictures per second")):
             problem = field.read()[1]
@@ -532,11 +543,13 @@ class VideoPanel(QWidget):
     def _title(self) -> str:
         return f"{self.source.group if isinstance(self.source, Together) else self.run.name} learns to walk"
 
+    def _views(self) -> list[str]:
+        return [VIEWS[b.currentText()] for b in self.views[: 3 if self.kind.value == "3" else 1]]
+
     def _given(self, parts: list[dict]) -> dict[str, Any]:
-        views = [VIEWS[b.currentText()] for b in self.views[: 3 if self.kind.value == "3" else 1]]
         value = lambda field, usual: usual if (v := field.read()[0]) is None else v
-        return {"run": str(self.run.folder), "parts": [p | {"run": str(p["run"])} for p in parts], "views": views, "title": self.words.text().strip() or self._title(),
-                "seconds": value(self.seconds, 12.0), "slow": value(self.slow, 1.0), "fps": value(self.fps, 25)}
+        return {"run": str(self.run.folder), "parts": [p | {"run": str(p["run"])} for p in parts], "views": self._views(), "title": self.words.text().strip() or self._title(),
+                "seconds": value(self.seconds, 12.0), "slow": value(self.slow, 1.0), "turns": TURNS[self.turns.currentText()], "fps": value(self.fps, 25)}
 
     def _allow(self) -> None:
         """One video at a time. The fields stay as they are, somebody may be typing."""

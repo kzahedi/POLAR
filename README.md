@@ -150,7 +150,7 @@ In the Video tab choose "walk, all runs" above the learning curve.
 
 ![The Video tab with the learning curve of four lessons and a preview](doc/pictures/video.png)
 
-The views are `front`, `side`, `top` and `low`, which goes once round the robot in each part of the video, however long it is.
+The views are `front`, `side`, `top` and `low`, which goes round the robot: half way in each part of the video, or as often as `--turns` says (0.1, 0.25, 1, 2; with 0 it stands still).
 
 It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each view. The file is put in the folder `videos` next to the runs.
 

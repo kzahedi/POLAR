@@ -143,6 +143,7 @@ TOOLS = {
         "seconds": NUMBER | {"description": "Of walking for each part, 12 if not given, at least 3."},
         "views": {"type": "array", "items": TEXT | {"enum": ["front", "side", "top", "low"]}, "description": "One view, or three: a large one and two small ones. front, side and top if not given."},
         "slow": NUMBER | {"description": "Slow motion: 4 is four times slower."},
+        "turns": NUMBER | {"description": "How often the view low goes round the robot in each part, for example 0.1, 0.25, 1 or 2. 0: it stands still. 0.5 if not given."},
         "fps": WHOLE | {"description": "Pictures per second, 25 if not given."},
         "title": TEXT, "out": TEXT | {"description": "Name of the file in the folder of the videos, or a full path. An old video is never written over."},
         "preview": SWITCH | {"description": "Only one picture of the first part, in about a quarter of a minute."}}, reads=False),

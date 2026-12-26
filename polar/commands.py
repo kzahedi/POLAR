@@ -615,11 +615,11 @@ class Commands:
         folder = self.path(run)
         return {"run": folder.name, "parts": suggest(rundata.RunData(folder))}
 
-    def make_video(self, run: str = "", parts: list | None = None, seconds: float = 12.0, fps: int = 25, views: list[str] | str | None = None, slow: float = 1.0, title: str = "", out: str = "", preview: bool = False) -> dict:
-        """Begins to film the policies of these parts and comes back at once; video_progress tells how far it is. A part: {"policy": "20", "run"?, "caption"?, "explained"?}, or in words as for `polar video`. Without parts it picks some itself. `preview`: one picture of the first part. The work ends together with the program that began it."""
+    def make_video(self, run: str = "", parts: list | None = None, seconds: float = 12.0, fps: int = 25, views: list[str] | str | None = None, slow: float = 1.0, turns: float = 0.5, title: str = "", out: str = "", preview: bool = False) -> dict:
+        """Begins to film the policies of these parts and comes back at once; video_progress tells how far it is. A part: {"policy": "20", "run"?, "caption"?, "explained"?}, or in words as for `polar video`. Without parts it picks some itself. `turns`: how often the view "low" goes round the robot in each part. `preview`: one picture of the first part. The work ends together with the program that began it."""
         from polar import video_job
 
-        return video_job.begin(self, run, parts, seconds, fps, views, slow, title, out, preview)
+        return video_job.begin(self, run, parts, seconds, fps, views, slow, turns, title, out, preview)
 
     def video_progress(self) -> dict:
         """The video that is being made, or the last one: what happens now, and how much of each part is done."""

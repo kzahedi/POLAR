@@ -154,14 +154,15 @@ def test_the_terminal_command_films_each_part_from_all_views(part, tmp_path, mon
     monkeypatch.setattr(video, "find_yars", lambda: Path("yars"))
     monkeypatch.setattr(video.shutil, "which", lambda name: name)
 
-    def film(run, which, seconds, fps, folder, view, **more):
+    def film(run, which, seconds, fps, folder, view, turns, **more):
         filmed.append((run.name, view))
+        assert turns == 0.25
         return replace(part, run=run.name, view=view, pictures=part.pictures[len(filmed) % 2 :], step_of=part.step_of[len(filmed) % 2 :])
 
     monkeypatch.setattr(video, "film", film)
     monkeypatch.setattr(video, "write", lambda parts, out, title, *more: drawn.append((parts, title)) or out)
     said = []
-    assert make("a", ["20==It walks", "b:20=Another"], tell=said.append) == tmp_path / "videos" / "a 20-b 20.mp4"
+    assert make("a", ["20==It walks", "b:20=Another"], turns=0.25, tell=said.append) == tmp_path / "videos" / "a 20-b 20.mp4"
     assert filmed == [(run, view) for run in ("a", "b") for view in ("front", "side", "top")]
     (first, second), title = drawn[0]
     assert (first.caption, first.explained, second.caption, title) == ("", "It walks", "Another", "a learns to walk")
@@ -197,10 +198,23 @@ def test_sliding_is_a_number_only_for_who_walked(part, monkeypatch, measures, sh
     assert ("30 cm per metre" in written) is shown
 
 
-def test_the_low_view_goes_round_once_however_long_the_film_is():
+def test_a_caption_that_repeats_the_words_above_it_is_left_out(part, monkeypatch):
+    from dataclasses import replace
+
+    written, old = [], Drawing._text
+    monkeypatch.setattr(Drawing, "_text", lambda self, p, x, y, text, *a, **k: (written.append(text), old(self, p, x, y, text, *a, **k))[1])
+    for caption in ("Before learning", "On the first day"):
+        drawing = Drawing("Walk")
+        drawing.begin(replace(part, version=0, story=(), caption=caption))
+        drawing.frame(3)
+    assert written.count("Before learning") == 2 and "On the first day" in written
+
+
+def test_the_low_view_goes_round_as_often_as_wanted_however_long_the_film_is():
     from polar import video
 
-    assert [video.camera("low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(360)] * 3
+    assert [video.camera("low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(180)] * 3
+    assert [video.camera("low", 12, turns)[2] * 12 for turns in (0, 0.1, 0.25, 1, 2)] == [pytest.approx(d) for d in (0, 36, 90, 360, 720)]
     assert video.camera("side", 12) == video.VIEWS["side"] and video.camera("front", 12) is None
 
 

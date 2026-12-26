@@ -133,7 +133,10 @@ def test_what_was_chosen_goes_to_the_command(app, panel):
     caption.textEdited.emit("At first")
     explained.textEdited.emit("Nothing works = yet.")
     panel.kind.group.buttons()[1].click()
+    assert not panel.turns.isVisible(), "no view goes round the robot"
     panel.views[0].setCurrentText("From low down")
+    assert panel.turns.isVisible() and panel.turns.currentText() == "0.5"
+    panel.turns.setCurrentText("0.25")
     panel.slow.setText("2")
     panel.slow.edited.emit()
     assert "48 s" in panel.summary.text() and not panel.views[1].isVisible()
@@ -146,7 +149,7 @@ def test_what_was_chosen_goes_to_the_command(app, panel):
     panel.make.click()
     spin(app, lambda: panel.working.isVisible())
     given = next(g for n, g in panel.commands.called if n == "make_video")
-    assert given["views"] == ["low"] and (given["seconds"], given["slow"], given["fps"], given["out"]) == (5, 2, 25, "first")
+    assert given["views"] == ["low"] and (given["seconds"], given["slow"], given["turns"], given["fps"], given["out"]) == (5, 2, 0.25, 25, "first")
     assert [(Path(p["run"]).name, p["policy"], p["caption"], p["explained"]) for p in given["parts"]] == [("walk", "0", "At first", "Nothing works = yet."), ("walk", "60", "", "")]
 
 

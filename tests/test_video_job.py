@@ -253,7 +253,7 @@ time.sleep(600)
 
 
 def test_what_would_go_wrong_is_said_at_once(made, monkeypatch):
-    for text, given in (("no view", {"views": ["front", "side", "behind"]}), ("or three", {"views": ["front", "side"]}), ("at least 3", {"seconds": 1}), ("slow", {"slow": 20}), ("whole number", {"fps": 12.5}), ("Pictures per second", {"fps": 0}),
+    for text, given in (("no view", {"views": ["front", "side", "behind"]}), ("or three", {"views": ["front", "side"]}), ("at least 3", {"seconds": 1}), ("slow", {"slow": 20}), ("turns", {"turns": -1}), ("turns", {"turns": 11}), ("must be a number", {"turns": "often"}), ("whole number", {"fps": 12.5}), ("Pictures per second", {"fps": 0}),
                         ("no policy", {"parts": ["7"]}), ("no run", {"parts": ["nobody:7"]}), ("at least one part", {"parts": []}), ("looks like this", {"parts": [{"update": 3}]}), ("name alone", {"out": "a/b"}), ("must not begin", {"out": ".b"})):
         with pytest.raises(Problem, match=text):
             made.make_video(**{"run": "walk", "parts": ["0"], "seconds": 3} | given)
