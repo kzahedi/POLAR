@@ -67,6 +67,7 @@ def test_an_older_run_says_what_it_knows():
     assert said(OLD, 125) == [("One simulated second", "50 policy decisions", ""), ("One physics step", "125 solver iterations", "the simulated time stands still during them")]
     assert said({}, 0) == [("One physics step", "as many solver iterations as the robot file says", "the simulated time stands still during them")]
     assert "older" in rates.source(OLD) and "250" not in rates.source(OLD)
+    assert "does not say" in rates.source(NEW | {"physics_per_second": 0})
     assert "robot file" in rates.source(NEW) and "250 solver iterations" in rates.source(NEW)
 
 
@@ -161,15 +162,16 @@ def test_the_check_says_that_yars_will_not_start():
 
     f = kinds({"frequency": 200}, {"frequency": 60})["uneven frequencies"]
     assert f.serious and "200" in f.means and "60" in f.means and "180 or 240" in f.do
+    assert "10 decisions" in kinds({"frequency": 125}, {"module": "TCPIP"})["uneven frequencies"].means, "what YARS takes if the file does not say it"
     assert "100" in kinds({"frequency": 50}, {"frequency": 100})["uneven frequencies"].do
-    for simulator, controller in (({"frequency": 200}, {"frequency": 50}), ({}, {"frequency": 50}), ({"frequency": 200}, {}), (None, {"frequency": 60}), ({"frequency": 200}, {"frequency": 0}), ({"frequency": "often"}, {"frequency": 60})):
+    for simulator, controller in (({"frequency": 200}, {"frequency": 50}), ({}, {"frequency": 50}), ({"frequency": 200}, {}), (None, {"frequency": 60}), ({"frequency": 200}, {"frequency": 0}), ({"frequency": 200}, {"module": "TCPIP"}), ({"frequency": "often"}, {"frequency": 60})):
         assert not kinds(simulator, controller)
 
 
 def test_a_corrected_robot_file_is_looked_at_again(tmp_path):
     file = tmp_path / "walker.json"
-    for frequency, many in ((200, 1), (180, 0)):
-        file.write_text(json.dumps({"yars": {"simulator": {"frequency": frequency}, "environment": {"ground": {}}, "robots": [walker() | {"controller": {"frequency": 60}}]}}))
+    for simulator, many in (({"simulator": {"frequency": 200}}, 1), ({"simulator_frequency": 200}, 1), ({"simulator": {"frequency": 180}}, 0)):
+        file.write_text(json.dumps({"yars": simulator | {"environment": {"ground": {}}, "robots": [walker() | {"controller": {"frequency": 60}}]}}))
         assert len(check.of_robot(file)["findings"]) == many
 
 

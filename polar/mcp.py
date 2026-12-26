@@ -42,6 +42,9 @@ def _object(text: str) -> dict:
     return {"type": "object", "description": text}
 
 
+OPTIONS = _object(f'Options of every run: {{"solver_iterations": 125, "test_every": 50, "stop_when_level": true}}. solver_iterations: {rates.SOLVER[0].lower()}{rates.SOLVER[1:]}. settings explains them')
+
+
 def _tool(command: str, text: str, properties: dict | None = None, required: tuple = (), reads: bool = True, destroys: bool = False) -> dict:
     schema = {"type": "object", "properties": properties or {}, "additionalProperties": False}
     return {"command": command, "description": text, "inputSchema": schema | ({"required": list(required)} if required else {}), "annotations": {"readOnlyHint": reads, "destructiveHint": destroys, "openWorldHint": False}}
@@ -67,7 +70,7 @@ TOOLS = {
         "simulators": WHOLE | {"description": "How many simulators work at the same time. They only change the speed. 2 if not given."},
         "seed": WHOLE,
         "until": WHOLE | {"description": "The run ends after this many steps."},
-        "options": _object('Options of every run: {"solver_iterations": 125, "test_every": 50, "stop_when_level": true}. solver_iterations: how often the solver of YARS goes over all joints and contacts within one physics step. settings explains them'),
+        "options": OPTIONS,
         "random_starts": WHOLE | {"description": "So many runs that differ only in their random numbers, one after the other. One run alone cannot show what was luck. 1 if not given."},
         "start": SWITCH | {"description": "Start it at once."},
     }, reads=False),
@@ -87,7 +90,7 @@ TOOLS = {
         "task": _object("Settings of the task itself"),
         "simulators": WHOLE | {"description": "Ask the person before using more than they chose: each needs a processor core."},
         "until": WHOLE | {"description": "The run ends after this many steps."},
-        "options": _object('Options of every run: {"solver_iterations": 125, "test_every": 50, "stop_when_level": true}. solver_iterations: how often the solver of YARS goes over all joints and contacts within one physics step. settings explains them'),
+        "options": OPTIONS,
         "why": WHY,
     }, ("why",), reads=False),
     "add_loss": _tool("add_loss", "Adds a loss term of your own from a Python file with `def loss(batch): ...` that returns a number, or loads a changed file again.", {"file": TEXT | {"description": "Full path of the file"}, "run": RUN, "weight": NUMBER, "why": WHY}, ("file", "why"), reads=False),

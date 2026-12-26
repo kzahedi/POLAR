@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from polar.body import Axis, Body, Joint, inside, load, turns
+from polar.body import Axis, Body, Joint, inside, load, number, turns
 from polar.yars import YarsError, find_yars
 
 GRAVITY = 9.81
@@ -89,12 +89,13 @@ def _files(body: Body, robot: dict, folder: Path) -> list[Finding]:
 
 
 def _frequencies(robot: dict, simulator: dict) -> list[Finding]:
-    """YARS looks at this while it starts, and ends if it does not fit. Only what the file says itself is judged."""
-    try:
-        physics, decisions = int(simulator.get("frequency") or 0), int(robot.get("controller", {}).get("frequency") or 0)
-    except (TypeError, ValueError):
+    """YARS looks at this while it starts, and ends if it does not fit."""
+    controller = inside(robot, "controller")
+    if not controller:
         return []
-    if physics <= 0 or decisions <= 0 or physics % decisions == 0:
+    physics, decisions = (int(number(d.get("frequency")) or 0) for d in (simulator, controller))
+    decisions = decisions or 10  # what YARS takes if the file does not say it
+    if physics <= 0 or decisions < 0 or physics % decisions == 0:
         return []
     fits = " or ".join(str(n * decisions) for n in (physics // decisions, physics // decisions + 1) if n)
     return [Finding("uneven frequencies", True, "The physics steps cannot be shared out evenly among the decisions of the policy", f"The robot file wants {physics} physics steps and {decisions} decisions per second, that is {physics / decisions:.3g} physics steps for each decision. YARS needs a whole number there and ends as soon as it is started.", f'Change the "frequency" of the "simulator" in the robot file, for example to {fits}, or that of the "controller".')]
@@ -338,7 +339,7 @@ class Checker:
         robot = whole["robots"][0]
         robot = robot.get("robot", robot)
         build(robot)
-        environment, simulator = whole.get("environment") or {}, whole.get("simulator") or {}
+        environment, simulator = whole.get("environment") or {}, inside(whole, "simulator")
         key = hashlib.sha256(json.dumps([str(file), switch, robot, environment, simulator], sort_keys=True, default=str).encode()).hexdigest()
         with self.lock:
             if key not in self.robots:

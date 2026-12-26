@@ -53,7 +53,11 @@ def lines(task: dict, solver: int | None, every: int = 0) -> list[Line]:
 def source(task: dict) -> str:
     """Where the numbers come from that cannot be changed in a run."""
     known, robot = task.get("physics_per_second"), task.get("robot_solver_iterations")
-    first = "Decisions and physics steps per second come from the robot file." if known else "The decisions per second come from the robot file. The physics steps are not shown, because this data is from an older POLAR."
+    if known:
+        first = "Decisions and physics steps per second come from the robot file."
+    else:
+        why = "the robot file does not say how many there are" if known == 0 else "this data is from an older POLAR"
+        first = f"The decisions per second come from the robot file. The physics steps are not shown, because {why}."
     return f"{first} Tests, videos and Live always use the {_many(robot, 'solver iteration') if robot else 'solver iterations'} of that file."
 
 
