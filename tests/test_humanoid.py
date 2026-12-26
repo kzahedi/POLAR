@@ -68,6 +68,7 @@ def test_a_foot_that_rolls_over_its_toes_does_not_slide():
 def test_rest_keeps_the_soles_level_and_older_runs_stay_stretched():
     assert sum(REST[n] for n in ("hip pitch", "knee", "ankle pitch")) == 0
     assert settings_of(TASK, {"task": {"settings": {}}})["bent"] == 0 and TASK().bent == 1
+    assert settings_of(TASK, {"task": {"settings": {}}})["hip_turn"] == 15 and TASK().hip_turn == 35
 
 
 @REAL
