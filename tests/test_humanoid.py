@@ -51,6 +51,19 @@ def test_standing_on_both_feet_brings_nothing_for_the_rhythm():
         assert t.rhythm_of_steps() == pytest.approx(1)
 
 
+def test_a_foot_that_rolls_over_its_toes_does_not_slide():
+    t = TASK()
+    t._place, t._tilt, t._speed = np.arange(3), np.arange(3, 6), np.arange(6, 9)
+    t._feet, t._soles, t._contact = np.array([[9, 10, 11], [12, 13, 14]]), np.array([[15, 16, 17], [18, 19, 20]]), np.array([21, 22])
+    for moves, slides in ((0.0, 0.0), (0.01, 0.5)):
+        for k, pitch in enumerate((10.0, 12.0)):  # degrees; the toes of both feet stay at x = 1, or move by 1 cm
+            a, t.sensors = np.radians(pitch), np.ones(23)
+            t.sensors[9:15] = (1 + k * moves - 0.125 * np.cos(a) + 0.025 * np.sin(a), 0, 0.05) * 2
+            t.sensors[15:21] = (0, pitch, 0) * 2
+            t._read(first=k == 0)
+        assert t.slide == pytest.approx([slides] * 2, abs=1e-6)
+
+
 @REAL
 def test_it_stands_and_is_its_own_mirror_image():
     env = make_env(TASK, {"start_noise": 0.0})

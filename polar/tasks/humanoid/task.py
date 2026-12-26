@@ -8,6 +8,7 @@ from polar.api import Channel, Setting
 from polar.task import Clock, Rate, Task, end, measure, observation, reward
 
 SIDES = ("left", "right")
+SOLE = np.array([-0.125, 0.125])  # m, heel and toes from the middle of a foot
 STANDS = 0.62  # share of a stride for which a foot stands in a walking person
 # How the joints of a walking person move, in degrees, from one landing of the heel to the next: moment of the stride in
 # percent, and angle. Typical curves as in textbooks on gait (Winter; Perry and Burnfield), rounded. The hip counts from a
@@ -72,6 +73,7 @@ class Humanoid(Task):
     def prepare_curves(self) -> None:
         self._order = {name: i for i, (name, *_) in enumerate(MOVES)}
         self._like = np.array([[self._order[f"{s} {j}"] for j in ("hip pitch", "knee", "ankle pitch")] for s in SIDES])
+        self._arms = np.array([self._order[f"{s} {j}"] for s in SIDES for j in ("shoulder pitch", "elbow")])
         t = np.arange(200) / 2
         self._person = np.stack([np.interp(t, *np.array(c + ((100 + c[0][0], c[0][1]),), float).T) for c in CURVES.values()], 1)
 
@@ -131,10 +133,15 @@ class Humanoid(Task):
         self.down = down
         tilt = np.abs(np.radians(s[self._soles][:, :2]))
         self.bottom = np.maximum(0.0, feet[:, 2] - 0.025 * np.cos(tilt[:, 1]) - 0.125 * np.sin(tilt[:, 1]) - 0.0475 * np.sin(tilt[:, 0]))  # the lowest edge of the sole
+        # A foot that rolls over its heel or toes stands still at that edge, while its middle moves. So the lower edge counts.
+        pitch, yaw = np.radians(s[self._soles][:, 1:]).T
+        reach = SOLE[None] * np.cos(pitch)[:, None] - 0.025 * np.sin(pitch)[:, None]  # of heel and toes, forward from the middle
+        edges = feet[:, None, :2] + reach[..., None] * np.stack([np.cos(yaw), np.sin(yaw)], 1)[:, None]
+        lower = (pitch > 0).astype(int)  # a pitch grows when the toes go down
         if first:
-            self.feet = feet
-        self.slide = np.hypot(*(feet - self.feet)[:, :2].T) * self.steps_per_second
-        self.feet = feet
+            self.edges = edges
+        self.slide = np.hypot(*(edges - self.edges)[(0, 1), lower].T) * self.steps_per_second  # m/s
+        self.feet, self.edges = feet, edges
 
     def after_step(self) -> None:
         self._read()
@@ -143,6 +150,8 @@ class Humanoid(Task):
         self.jerk = float(np.abs(moved - self.moved)[self._moved].mean()) * self.steps_per_second  # degrees per second
         self.angles, self.moved = angles, moved
         self.unlike = float(np.sqrt(np.mean((angles[self._moved][self._like] - self.person()[self._like]) ** 2)))  # degrees
+        arms = angles[self._moved][self._arms] - self.person()[self._arms]
+        self.arms_off = float(np.sqrt(np.mean(arms**2)))  # degrees
         self.pace += 0.04 * (self.vx - self.pace)  # about half a second
         self.aside += 0.04 * (self.vy - self.aside)
         self.effort_now = float(np.mean(self.commands[self._moved] ** 2))
@@ -216,6 +225,11 @@ class Humanoid(Task):
     def like_a_person(self) -> float:
         """How close hips, knees and ankles are to those of a walking person at this moment of the stride: 1 for the same, 0.4 if they are 12 degrees off on average."""
         return exp(-((self.unlike / 12.5) ** 2))
+
+    @reward(0.4)
+    def swinging_arms(self) -> float:
+        """How close shoulders and elbows are to those of a walking person, whose arm swings forward with the leg of the other side: 1 for the same, 0.4 if they are 12 degrees off on average."""
+        return exp(-((self.arms_off / 12.5) ** 2))
 
     @reward(0.6)
     def rhythm_of_steps(self) -> float:
@@ -304,7 +318,7 @@ class Humanoid(Task):
 
     @measure(0, 0.5, goal=(None, 0.1), name="Slipping")
     def slipping(self) -> float:
-        """How far standing feet slide, compared with the way of the body"""
+        """How far standing feet slide at the edge that is on the ground, compared with the way of the body"""
         return self.slid / self.gone if self.gone > 0.5 else float("nan")
 
     @measure(0, 40, "degrees", goal=(None, 10), name="Difference from a person")
