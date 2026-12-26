@@ -125,6 +125,7 @@ class Task:
     actions: tuple | list = ()  # Channel for commands of any size, or action(...) for choices; with a robot, all motors
     states: tuple | list = ()  # state(...), if a table can learn it
     solver_iterations: int = 0  # with a robot, while it learns: how often the solver goes over all joints and contacts within one physics step. Fewer are quicker but less exact; 0: as the robot file says
+    camera: tuple | None = None  # with a robot: where the camera of the window stands and what it looks at, both (x, y, z) in m from the robot. None: as the robot file says
     ahead: tuple[float, float] = (0.0, 1.0)  # with a robot: x and y of the direction in which it shall go. For tests on a slope
     mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
 
@@ -389,6 +390,7 @@ class TaskEnv:
             task._motor_low = np.array([x.low for x in m])
             task._motor_half = np.array([(x.high - x.low) / 2 for x in m])
             task.sensors, task.commands = np.zeros(len(v)), np.zeros(len(m))
+            yars["camera"] = yars.get("camera") or task.camera
             task._yars = Yars(task.robot_file(), window=window, build=task.build, **yars)
         try:
             task.prepare()

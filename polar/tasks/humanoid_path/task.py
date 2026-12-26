@@ -20,6 +20,7 @@ class OnAPath(Humanoid):
     """A humanoid robot follows a path. In each moment it is told a wanted velocity and a wanted direction of its front; YARS shows them as an arrow and a ring on the ground."""
 
     name = "humanoid path"
+    camera = (4.4, 2.5, 2.6), (0, 0, 0.4)  # further away than for walking, so that the whole arrow is seen, wherever it points
     settings = (
         *Humanoid.settings,
         Setting("path", "choice", "chance", "chance: another winding path in each episode, for learning. The others are to look at what it can do", choices=("chance", "straight", "circle", "eight", "slalom"), live=False),
