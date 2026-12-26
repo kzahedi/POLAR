@@ -124,6 +124,7 @@ class PPO(Method):
         self.seen = Normaliser(inputs)
         self.value_mean, self.value_spread, self._values_known = 0.0, 1.0, False
         self.rate = s["learning_rate"]
+        self.back_to = 0.0  # the learning rate that belongs to the policy it began with, until it is reached again
         self.waits = 0  # so many updates the policy may still rest while the critic learns
         self._new_optimiser()
 
@@ -139,7 +140,7 @@ class PPO(Method):
 
     def _changed(self, settings: dict) -> None:
         if "learning_rate" in settings:
-            self.rate = settings["learning_rate"]
+            self.rate, self.back_to = settings["learning_rate"], 0.0
 
     def policy(self) -> Policy:
         info = self.info
@@ -326,8 +327,11 @@ class PPO(Method):
         if s["learning_rate_by_kl"]:
             if kl > s["kl_limit"]:
                 self.rate = max(self.rate / (1.5 if used > s["epochs"] / 2 else 3), self.RATES[0])
+                self.back_to = 0.0
             elif kl < s["kl_limit"] / 4:
                 self.rate = min(self.rate * 1.5, self.RATES[1])
+            elif self.rate < self.back_to and kl < s["kl_limit"] / 2:  # the careful start is over
+                self.rate = min(self.rate * 1.5, self.back_to)
         if self.log_spread is not None:  # a person has raised the lowest value: only now, as it is not a step of learning and would slow it down
             with torch.no_grad():
                 self.log_spread.clamp_(min=lowest)
@@ -449,7 +453,8 @@ class PPO(Method):
         self._tie()
         self.waits = self.WAITS
         if self.settings["learning_rate_by_kl"]:  # a policy that explores little moves far by a small change. The optimiser is new, and its first steps are its largest
-            self.rate = min(max((rate or self.settings["learning_rate"]) / 3, self.RATES[0]), self.settings["learning_rate"])
+            self.back_to = min(rate or self.settings["learning_rate"], self.settings["learning_rate"])
+            self.rate = min(max(self.back_to / 3, self.RATES[0]), self.settings["learning_rate"])
         self._new_optimiser()
 
     # --- saving ---
@@ -459,7 +464,7 @@ class PPO(Method):
             "waits": self.waits,
             "actor": {k: v.clone() for k, v in self.actor.state_dict().items()}, "critic": {k: v.clone() for k, v in self.critic.state_dict().items()},
             "log_spread": None if self.log_spread is None else self.log_spread.detach().clone(), "seen": self.seen.state(),
-            "values": [self.value_mean, self.value_spread, self._values_known], "rate": [self.settings["learning_rate"], self.rate], "optimiser": copied(self.optimiser.state_dict())}
+            "values": [self.value_mean, self.value_spread, self._values_known], "rate": [self.settings["learning_rate"], self.rate, self.back_to], "optimiser": copied(self.optimiser.state_dict())}
 
     def load(self, state: dict) -> None:
         super().load(state)
@@ -475,6 +480,6 @@ class PPO(Method):
         self.value_mean, self.value_spread, self._values_known = state["values"]
         self.waits = state.get("waits", 0)
         if state["rate"][0] == self.settings["learning_rate"]:  # else a person has set another one in the meantime
-            self.rate = state["rate"][1]
+            self.rate, self.back_to = [*state["rate"], 0.0][1:3]
         self._new_optimiser()
         self.optimiser.load_state_dict(copied(state["optimiser"]))

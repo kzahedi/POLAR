@@ -252,6 +252,26 @@ def test_more_exploration_does_not_slow_down_learning():
     assert m.policy().spread.min() >= 0.04 - 1e-6  # the next steps are collected with it
 
 
+@pytest.mark.parametrize("kl, ends", [(0.008, 3e-5), (0.015, 1e-5), (0.03, 1e-5)])  # the limit is 0.02
+def test_after_a_careful_start_the_learning_rate_comes_back(kl, ends):
+    """A run that began with a learned policy once stayed at the lowest learning rate, because its policy moved a little too far to raise it."""
+    settings = {"epochs": 2}
+    old = method("PPO")(robot(), settings, seed=1)
+    m = method("PPO")(robot(), settings, seed=2)
+    m.start_from(old.policy(), 0.06, 3e-5, 1000)
+    assert m.rate == pytest.approx(1e-5)
+    m._kl = lambda *a: torch.tensor([kl])
+    m.waits, rates = 0, []
+    for k in range(5):
+        m.update(invented(m, 2, seed=k))
+        rates.append(m.rate)
+        if k == 1:  # also after a stop in between
+            saved, m = m.state(), method("PPO")(robot(), settings, seed=2)
+            m.load(saved)
+            m._kl = lambda *a: torch.tensor([kl])
+    assert rates[-1] == pytest.approx(ends) and max(rates) <= 3e-5 + 1e-12
+
+
 def learns(name: str, control: dict, simulators: int, steps: int) -> bool:
     """Whether the pole stands for 10 s from ten new starts, at two looks one after the other, before so many steps are used up."""
     pole = load_task("pole")
