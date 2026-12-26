@@ -185,7 +185,7 @@ class Runner:
     def _same_task_file(self) -> None:
         """The run keeps a copy of its task file. If the file has been changed since, that is written down and the old copy stays too."""
         copy, now = self.folder / "task.py", self.task_class.file().read_bytes()
-        self.new_task_file = copy.exists() and copy.read_bytes() != now
+        self.new_task_file = copy.exists() and not begin.same_task(copy.read_bytes(), now)
         if self.new_task_file:
             last = last_line(self.folder / "metrics.jsonl")
             old = f"task until step {last.get('steps', 0)}.py"

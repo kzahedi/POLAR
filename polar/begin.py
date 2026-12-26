@@ -115,6 +115,12 @@ def _said(value: Any) -> str:
     return {True: "on", False: "off"}.get(value, str(value)) if isinstance(value, bool) else str(value)
 
 
+def same_task(a: bytes, b: bytes) -> bool:
+    """Whether two task files say the same. solver_iterations was called iterations once, and a run must not lose its best policy over that."""
+    today = lambda text: re.sub(rb"(?m)^(\s+)iterations(\s*=)", rb"\1solver_iterations\2", text)
+    return today(a) == today(b)
+
+
 def _file_of(folder: Path, config: dict, notes: list[str]) -> tuple[str, bool]:
     """The task file that belongs to the present state of a run, and whether it is the copy in its folder."""
     name, copy = config["task"]["file"], folder / "task.py"
@@ -123,14 +129,14 @@ def _file_of(folder: Path, config: dict, notes: list[str]) -> tuple[str, bool]:
         from polar.task import load_task
 
         try:
-            if copy.exists() and copy.read_bytes() != load_task(name).file().read_bytes():
+            if copy.exists() and not same_task(copy.read_bytes(), load_task(name).file().read_bytes()):
                 notes.append(f"The task {name} is part of POLAR and has changed since {folder.name} last began. The new run uses it as it is today.")
         except FileNotFoundError:
             return str(copy), True
         return name, False
     if own.resolve().parent == folder.resolve():
         return str(copy), True
-    if own.is_file() and (not copy.exists() or own.read_bytes() == copy.read_bytes()):  # the same, and what lies beside it is found
+    if own.is_file() and (not copy.exists() or same_task(own.read_bytes(), copy.read_bytes())):  # the same, and what lies beside it is found
         return name, False
     notes.append(f"The task file {own.name} {'was changed' if own.is_file() else 'is gone'} since {folder.name} last began. The new run uses the copy that {folder.name} kept.")
     return str(copy), True
