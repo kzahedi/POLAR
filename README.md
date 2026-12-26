@@ -158,6 +158,26 @@ It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each 
 
 The Video tab of the window does the same: click on the learning curve to choose the policies, or let POLAR suggest them, write the words, look at a preview, and go on working while the video is made. Finished videos are listed there too.
 
+## A humanoid
+
+![The humanoid after learning](doc/pictures/humanoid.gif)
+
+The second robot is a humanoid of 1.75 m and 72 kg. Its joints are moved by torques, 21 of them by the policy, and it learns to walk like a person: heel first, with bent knees in the swing and arms that swing against the legs.
+
+```sh
+.venv/bin/polar new humanoid --method PPO --simulators 4 --start
+```
+
+As with Svenja, a run begins by copying a calculated walk. With `pretrain_steps` 0 it begins with random numbers instead. In our run it then walked for 20 seconds without a fall after about 3 million decisions. What is natural comes from curves of walking people for the hips, knees and ankles; the rewards ask to stay near them and leave the rest to the learning.
+
+The task `humanoid_path` goes further: walk along a winding path at a wanted speed. The robot is told a wanted velocity and a wanted direction, and the window of YARS shows both on the ground, as an arrow and a ring with a tip, together with the path. This is new, and we have no policy yet that follows a whole path.
+
+Any task can use these marks: call `self.show_target(vx, vy, direction)` in each step and `self.show_path(points)` at the beginning of an episode.
+
+A run can also begin with a policy that has learned in a simpler task. If the new task observes more, the additional observations have no effect at first, so the robot can do what it could before.
+
+Both tasks need a YARS from the evening of 26 December 2026 or later (`3fef48fa`), which has the parts of the robot and the marks on the ground.
+
 ## Your own task
 
 ```python
