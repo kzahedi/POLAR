@@ -97,6 +97,12 @@ class Commands:
             raise Problem(f'There is no run "{run}"; there are: {", ".join(p.name for p in self.runs()[:20]) or "none"}')
         return path
 
+    def story(self, name: str) -> list:
+        """The lessons, if this is no run but the common name of runs that go on from each other: "svenja-final" for svenja-final-1, svenja-final-2 and so on."""
+        from polar import groups
+
+        return [] if not name or (self.folder / name / "config.json").exists() else groups.story(self.runs(), str(name))
+
     def _about(self, folder: Path) -> tuple[dict, dict, dict]:
         return tuple(read_json(folder / f"{n}.json") for n in ("config", "task", "method"))
 
@@ -115,7 +121,10 @@ class Commands:
     def status(self, run: str = "") -> dict:
         """Without a run: all of them, the newest first. With one: how it is, with its last values."""
         if not run:
-            short = lambda p, s: {"run": p.name, "task": (c := read_json(p / "config.json"))["task"]["file"], "method": c["method"]["name"], **{k: s.get(k) for k in ("state", "update", "steps", "episodes", "simulators", "working", "steps_per_second", "message")}, "until": c.get("until")} | manage.marks(p)
+            from polar.groups import groups
+
+            of = {p: name for name, members in groups(self.runs()).items() for p in members}
+            short = lambda p, s: {"run": p.name, "task": (c := read_json(p / "config.json"))["task"]["file"], "method": c["method"]["name"], **{k: s.get(k) for k in ("state", "update", "steps", "episodes", "simulators", "working", "steps_per_second", "message")}, "until": c.get("until")} | ({"group": g} if (g := of.get(p)) else {}) | manage.marks(p)
             return {"folder": str(self.folder), "runs": [_short(short(p, true_status(p))) for p in self.runs()[:50]]}
         folder = self.path(run)
         config = read_json(folder / "config.json")
@@ -599,8 +608,10 @@ class Commands:
 
     def suggest_parts(self, run: str = "") -> dict:
         """Which policies tell how the robot learned: before learning, the first progress, the first time to the end, a middle stage, the best."""
-        from polar.story import suggest
+        from polar.story import suggest, suggest_all
 
+        if lessons := self.story(run):
+            return {"run": run, "parts": suggest_all(lessons)}
         folder = self.path(run)
         return {"run": folder.name, "parts": suggest(rundata.RunData(folder))}
 

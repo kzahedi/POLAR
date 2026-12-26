@@ -38,6 +38,7 @@ class RunList(QListView):
     """A list of runs whose menu opens with the right button or a key. The right button does not choose another run: that would close what is shown live."""
 
     wanted = Signal(object, object)  # the place of the run in the list, and where the menu goes
+    folded = Signal(str)  # the name of a group whose head was clicked
 
     def __init__(self) -> None:
         super().__init__()
@@ -47,6 +48,9 @@ class RunList(QListView):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.RightButton:
             event.accept()
+        elif (at := self.indexAt(event.position().toPoint())).isValid() and not at.flags():
+            event.accept()
+            self.folded.emit(at.data())
         else:
             super().mousePressEvent(event)
 
@@ -54,7 +58,7 @@ class RunList(QListView):
         event.accept()
         if event.reason() == event.Reason.Mouse:
             at = self.indexAt(event.pos())
-            if at.isValid():
+            if at.isValid() and at.flags():
                 self.wanted.emit(at, event.globalPos())
         else:
             self.ask()

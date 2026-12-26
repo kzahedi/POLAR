@@ -536,19 +536,32 @@ def produce(wanted: list[Wanted], target: Path, title: str, seconds: float, fps:
         return write(parts, target, title, fps, tell, lambda k, share: told(k, "drawing", share))
 
 
-def read_part(commands: Commands, folder: Path, words: str) -> Wanted:
-    """"svenja-3:0=Her first steps=A sentence in the picture". Without a run it is a policy of `folder`."""
+def find(commands: Commands, run: str, which: str) -> tuple[Path, str]:
+    """The run and the policy. `run` can also be the common name of runs that go on from each other; then the updates are counted from the first one."""
+    from polar.groups import policy
+
+    lessons = commands.story(run)
+    return policy(lessons, which) if lessons else (commands.path(run), which)
+
+
+def read_part(commands: Commands, run: str, words: str) -> Wanted:
+    """"svenja-3:0=Her first steps=A sentence in the picture". Without a run it is a policy of `run`."""
     which, _, words = words.partition("=")
     caption, _, explained = words.partition("=")
     other, _, number = which.rpartition(":")
-    return Wanted(commands.path(other) if other else folder, number, caption, explained)
+    return Wanted(*find(commands, other or run, number), caption, explained)
 
 
 def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fps: int = 25, title: str = "", views: tuple[str, ...] | list[str] = ("front", "side", "top"), slow: float = 1.0, tell: Callable[[str], None] = print) -> Path:
     """The whole video. A policy can also come from another run and have words of its own: "svenja-3:0=Her first steps=A sentence in the picture"."""
     commands = Commands()
-    folder = commands.path(run)
-    wanted = [read_part(commands, folder, words) for words in policies]
-    target = Path(out).expanduser().resolve() if out else videos_folder(commands.folder) / f"{folder.name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies)}.mp4"
+    name = run if (lessons := commands.story(run)) else commands.path(run).name
+    if not policies:
+        if not lessons:
+            raise Problem("Say which policies: numbers of updates, \"best\" or \"newest\"")
+        wanted = [Wanted(commands.path(p["run"]), p["policy"], p.get("caption", ""), p["explained"]) for p in commands.suggest_parts(run)["parts"]]
+    else:
+        wanted = [read_part(commands, run, words) for words in policies]
+    target = Path(out).expanduser().resolve() if out else videos_folder(commands.folder) / f"{name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies) or 'all'}.mp4"
     check(wanted, seconds, fps, views, slow, target)
-    return produce(wanted, target, title or f"{folder.name} learns to walk", seconds, fps, views, slow, tell)
+    return produce(wanted, target, title or f"{name} learns to walk", seconds, fps, views, slow, tell)

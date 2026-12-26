@@ -704,3 +704,27 @@ def test_all_panels_survive_when_every_run_goes(app, window, c):
     c.bring_back("one")
     wait(app, lambda: window.run is not None and window.run.name == "one")
     assert window.pages.currentWidget() is not window.welcome and all(p.fault.isHidden() for p in window.places.values())
+
+
+def test_a_group_can_be_folded_and_opens_for_a_run_that_is_chosen(app, window, c):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    make(c.folder / "walk-1")
+    make(c.folder / "walk-2")
+    window.read_soon()
+    wait(app, lambda: "walk" in shown(window))
+    at = shown(window).index("walk")
+    assert sorted(shown(window)[at + 1 : at + 3]) == ["walk-1", "walk-2"]
+    chosen = window.wanted_run
+
+    def click() -> None:
+        head = window.list.visualRect(window.model.index(shown(window).index("walk")))
+        QTest.mouseClick(window.list.viewport(), Qt.MouseButton.LeftButton, pos=head.center())
+
+    click()
+    assert "walk" in shown(window) and "walk-1" not in shown(window)
+    assert window.wanted_run == chosen and window.model.rows[window.list.currentIndex().row()][0] == chosen
+    QTest.mouseClick(window.list.viewport(), Qt.MouseButton.RightButton, pos=window.list.visualRect(window.model.index(shown(window).index("walk"))).center())
+    window.choose(c.folder / "walk-1")
+    assert "walk-1" in shown(window) and window.model.rows[window.list.currentIndex().row()][0].name == "walk-1"

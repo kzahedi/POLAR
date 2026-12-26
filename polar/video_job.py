@@ -42,32 +42,32 @@ def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps:
     from polar.run.changes import number
     from polar.video import check
 
-    folder, work = commands.path(run), work_folder(commands)
+    name, work = run if commands.story(run) else commands.path(run).name, work_folder(commands)
     seconds, slow, fps = number("seconds", seconds, 3, 600), number("slow", slow), number("fps", fps, whole=True)
     views = [views] if isinstance(views, str) else list(views or ("front", "side", "top"))
     if parts is None:
-        parts = commands.suggest_parts(str(folder))["parts"]
-    wanted = [_wanted(commands, folder, p) for p in parts[: 1 if preview else None]]
+        parts = commands.suggest_parts(run)["parts"]
+    wanted = [_wanted(commands, run, p) for p in parts[: 1 if preview else None]]
     if _busy(work):
         raise Problem("A video is being made already. Wait until it is done, or cancel it")
-    target = work / "preview.png" if preview else _target(videos_folder(commands.folder), out, folder.name, [(w.run.name, w.policy) for w in wanted])
+    target = work / "preview.png" if preview else _target(videos_folder(commands.folder), out, name, [(w.run.name, w.policy) for w in wanted])
     if preview:
         target.unlink(missing_ok=True)
     check(wanted, seconds, fps, views, slow, target)
     work.mkdir(parents=True, exist_ok=True)
-    _start({"work": str(work), "run": folder.name, "title": title or f"{folder.name} learns to walk", "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow,
+    _start({"work": str(work), "run": name, "title": title or f"{name} learns to walk", "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow,
             "parts": [{"folder": str(w.run.resolve()), "policy": w.policy, "caption": w.caption, "explained": w.explained} for w in wanted]})
     return progress(commands)
 
 
-def _wanted(commands: Commands, folder: Path, part: Any):
-    from polar.video import Wanted, read_part
+def _wanted(commands: Commands, run: str, part: Any):
+    from polar.video import Wanted, find, read_part
 
     if isinstance(part, (str, int)):
-        return read_part(commands, folder, str(part))
+        return read_part(commands, run, str(part))
     if not isinstance(part, dict) or part.get("policy") in (None, "") or set(part) - {"policy", "run", "caption", "explained", "stage"}:
         raise Problem('A part looks like this: {"policy": "20", "run": "", "caption": "", "explained": ""}. Only "policy" is needed')
-    return Wanted(commands.path(part["run"]) if part.get("run") else folder, str(part["policy"]), str(part.get("caption") or ""), str(part.get("explained") or ""))
+    return Wanted(*find(commands, part.get("run") or run, str(part["policy"])), str(part.get("caption") or ""), str(part.get("explained") or ""))
 
 
 def usual_name(run: str, parts: list[tuple[str, str]]) -> str:

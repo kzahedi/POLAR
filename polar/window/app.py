@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QInputDialog, QMainWindow
 from polar import manage
 from polar.begin import candidates
 from polar.progress import seconds_left
+from polar.groups import arrange, split
 from polar.rundata import Lines, RunData, runs
 from polar.window import notify, theme, words
 from polar.window.actions import Actions
@@ -76,6 +77,25 @@ class Short:
         return self.folder, self.state, self.status.get("steps", 0), tuple(y), self.marks.get("star", False), self.marks.get("note", "")
 
 
+@dataclass(frozen=True)
+class Head:
+    """The line above the runs of a group. It takes the place of the folder in a row."""
+
+    name: str
+    open: bool
+
+
+def listed(rows: list[tuple], folded: set[str]) -> list[tuple]:
+    """The rows with a head for each group, without the runs of the folded ones. A head also says how the group is doing."""
+    out = []
+    for name, members, shown in arrange(rows, folded):
+        if name:
+            working = next((r[1] for r in members if r[1] in COLOURS), "")
+            out.append((Head(name, shown), working, len(members), (), False, ""))
+        out += members if shown else []
+    return out
+
+
 class RunModel(QAbstractListModel):
     def __init__(self) -> None:
         super().__init__()
@@ -89,8 +109,14 @@ class RunModel(QAbstractListModel):
             return self.rows[index.row()][0].name
         if role == Qt.ItemDataRole.ToolTipRole:
             folder, *_, note = self.rows[index.row()]
+            if isinstance(folder, Head):
+                return f"Runs whose names begin with {folder.name}. Click to {'fold' if folder.open else 'unfold'} them"
             return f"{folder.name}\n{note}" if note else folder.name
         return self.rows[index.row()] if role == Qt.ItemDataRole.UserRole else None
+
+    def flags(self, index):
+        """A head cannot be chosen, and the arrow keys pass over it."""
+        return Qt.ItemFlag.NoItemFlags if index.isValid() and isinstance(self.rows[index.row()][0], Head) else super().flags(index)
 
     def put(self, rows: list[tuple]) -> None:
         if [r[0] for r in rows] != [r[0] for r in self.rows]:
@@ -110,10 +136,15 @@ class RunModel(QAbstractListModel):
 
 class RunDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
+        if isinstance(index.data(Qt.ItemDataRole.UserRole)[0], Head):
+            return QSize(100, 32)
         return QSize(100, 66 if index.data(Qt.ItemDataRole.UserRole)[5] else 50)  # a note has a line of its own
 
     def paint(self, p: QPainter, option, index) -> None:
         folder, state, steps, returns, star, note = index.data(Qt.ItemDataRole.UserRole)
+        if isinstance(folder, Head):
+            self._head(p, QRectF(option.rect), folder, state, steps)
+            return
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(option.rect)
@@ -147,6 +178,25 @@ class RunDelegate(QStyledItemDelegate):
         if note:
             wide = int(box.width() - 34)
             p.drawText(QRectF(box.left() + 18, box.top() + 44, wide, 16), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(small).elidedText(" ".join(note.split()), Qt.TextElideMode.ElideRight, wide))
+        p.restore()
+
+
+    def _head(self, p: QPainter, box: QRectF, head: Head, state: str, count: int) -> None:
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        small = app_font(theme.SMALL, True)
+        p.setFont(small)
+        p.setPen(QColor(theme.MUTED))
+        right = f"{count} runs"
+        wide = QFontMetrics(small).horizontalAdvance(right)
+        p.drawText(QRectF(box.right() - 16 - wide, box.top(), wide + 2, box.height()), Qt.AlignmentFlag.AlignVCenter, right)
+        room = int(box.width() - 18 - 16 - wide - 28)
+        name = QFontMetrics(small).elidedText(f"{'▾' if head.open else '▸'}  {head.name}", Qt.TextElideMode.ElideMiddle, room)
+        p.drawText(QRectF(box.left() + 18, box.top(), room, box.height()), Qt.AlignmentFlag.AlignVCenter, name)
+        if state in COLOURS and not head.open:  # nobody should miss a run that is hidden
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(COLOURS[state]))
+            p.drawEllipse(QRectF(box.left() + 18 + QFontMetrics(small).horizontalAdvance(name) + 8, box.center().y() - 3, 6, 6))
         p.restore()
 
 
@@ -426,7 +476,10 @@ class Window(QMainWindow):
         self.reader = QTimer(self, singleShot=True)
         self.reader.timeout.connect(self._read_folder)
         self.at_once = False
-        self.list.selectionModel().currentChanged.connect(lambda now, _: now.isValid() and self.choose(self.model.rows[now.row()][0]))
+        self.list.selectionModel().currentChanged.connect(lambda now, _: now.isValid() and now.flags() and self.choose(self.model.rows[now.row()][0]))
+        self.list.folded.connect(self.fold)
+        self.rows: list[tuple] = []  # of all runs, also those in a folded group
+        self.folded: set[str] = set()
         self.none = text("No runs yet", "muted")
         self.none.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.none.setContentsMargins(16, 60, 16, 0)
@@ -520,8 +573,9 @@ class Window(QMainWindow):
 
         def then(both: tuple[list[tuple], list[tuple]]) -> None:
             rows, away = both
-            before = [r[0] for r in self.model.rows]
-            self.model.put(rows)
+            before = [r[0] for r in self.rows]
+            self.rows = rows
+            self.model.put(listed(rows, self.folded))
             self.archive.put(away)
             self.more.setVisible(bool(rows))
             self.notifier.see([(r[0], r[1]) for r in rows])
@@ -574,6 +628,12 @@ class Window(QMainWindow):
             if place.panel is not None:
                 place.show_run(None)
 
+    def fold(self, group: str) -> None:
+        """Hides the runs of a group, or shows them again. The chosen run stays what it is."""
+        self.folded ^= {group}
+        self.model.put(listed(self.rows, self.folded))
+        self._mark_chosen()
+
     def _mark_chosen(self) -> None:
         at = self.model.find(self.wanted_run)
         if at.isValid() and at != self.list.currentIndex():
@@ -584,6 +644,8 @@ class Window(QMainWindow):
         if folder == self.wanted_run:
             return
         self.wanted_run = folder
+        if (parts := split(folder.name)) and parts[0] in self.folded:
+            self.fold(parts[0])
         self._mark_chosen()
 
         def load() -> RunData:
@@ -732,7 +794,7 @@ class Window(QMainWindow):
     # The end
 
     def working(self) -> list[Path]:
-        return [r[0] for r in self.model.rows if r[1] in words.ACTIVE]
+        return [r[0] for r in self.rows if r[1] in words.ACTIVE]
 
     def closeEvent(self, event) -> None:
         working = [] if self.leaving or self.actions.commands is None else self.working()

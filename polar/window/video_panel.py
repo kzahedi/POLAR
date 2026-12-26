@@ -16,6 +16,7 @@ from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import QBoxLayout, QComboBox, QGridLayout, QLabel, QLineEdit, QProgressBar, QSizePolicy, QWidget
 
+from polar.groups import groups, lessons, place, story
 from polar.rundata import RunData, runs
 from polar.window import theme, words
 from polar.window.forms import NumberEdit
@@ -30,6 +31,26 @@ STATES = {"waiting": "waits", "filming": "is filmed", "filmed": "filmed", "drawi
 LETTERS = {"caption": 48, "explained": 88}  # as many as there is room for in the picture
 AGAIN = 20.0  # seconds until the curve of a working run is worked out again
 WIDE = 820  # pixels from which the settings and the preview fit side by side
+
+
+class Together:
+    """Runs that go on from each other, as one learning. Can be shown instead of a run."""
+
+    ENDING = ", all runs"
+
+    def __init__(self, name: str, folder: Path, lessons: list, read) -> None:
+        self.group, self.name, self.folder, self.lessons = name, name + self.ENDING, folder / name, lessons
+        self.runs = {lesson.run: read(lesson.run) for lesson in lessons}
+
+    def total(self, run: Path, update: int) -> int | None:
+        """An update of one of the runs, counted from the very first one."""
+        return next((lesson.before + update for lesson in self.lessons if lesson.run == run), None)
+
+    def curve(self) -> tuple[np.ndarray, np.ndarray, list[int]]:
+        found = [(lesson, curve_of(run := self.runs[lesson.run], list(run.episodes))) for lesson in self.lessons]
+        keep = [updates <= (np.inf if lesson.end is None else lesson.end) for lesson, (updates, *_) in found]
+        policies = [lesson.before + p for lesson, (*_, saved) in found for p in saved if (p or not lesson.before) and (lesson.end is None or p <= lesson.end)]
+        return np.concatenate([lesson.before + c[0][k] for (lesson, c), k in zip(found, keep)]), np.concatenate([c[1][k] for (_, c), k in zip(found, keep)]), policies
 
 
 def curve_of(run: RunData, episodes: list[dict]) -> tuple[np.ndarray, np.ndarray, list[int]]:
@@ -86,7 +107,7 @@ class VideoPanel(QWidget):
         super().__init__()
         self.actions, self.folder = actions, Path(folder or ".")
         self.run: RunData | None = None
-        self.source: RunData | None = None  # whose curve is shown; a part can come from any run
+        self.source: RunData | Together | None = None  # whose curve is shown; a part can come from any run
         self.known: dict[Path, RunData] = {}
         self.drafts: dict[Path, list[dict]] = {}  # the parts for each run, so that nothing typed is lost
         self.before: list[dict] | None = None
@@ -236,7 +257,7 @@ class VideoPanel(QWidget):
         self._show_parts()
 
     def refresh(self) -> None:
-        if self.source and self.source is self.run and time.monotonic() - self.drawn > AGAIN:
+        if self.source and (self.source is self.run or isinstance(self.source, Together)) and time.monotonic() - self.drawn > AGAIN:
             self._work_out(self.source)
 
     def showEvent(self, event) -> None:
@@ -258,7 +279,9 @@ class VideoPanel(QWidget):
         run = self.run
 
         def read() -> list[str]:
-            return [p.name for p in runs(self.folder) if (p / "task.json").exists() and '"uses_yars": false' not in (p / "task.json").read_text()]
+            found = [p for p in runs(self.folder) if (p / "task.json").exists() and '"uses_yars": false' not in (p / "task.json").read_text()]
+            stories = [name + Together.ENDING for name, members in groups(found).items() if lessons(members)]
+            return stories + [p.name for p in found]
 
         background(self, read, lambda names: self.run is run and self._names(names))
 
@@ -270,6 +293,9 @@ class VideoPanel(QWidget):
         if not self.run or not name or (self.source and name == self.source.name):
             return
         folder = self.run.folder if name == self.run.name else self.folder / name
+        if name.endswith(Together.ENDING):
+            self._choose_story(name.removesuffix(Together.ENDING))
+            return
         if folder in self.known:
             self._show_source(self.known[folder])
             return
@@ -281,7 +307,17 @@ class VideoPanel(QWidget):
 
         background(self, lambda: RunData(folder), then, self.actions.problem)
 
-    def _show_source(self, run: RunData) -> None:
+    def _choose_story(self, group: str) -> None:
+        known = dict(self.known)
+
+        def then(story: Together) -> None:
+            self.known |= {folder: run for folder, run in story.runs.items() if folder not in self.known}
+            if self.of.currentText() == story.name:
+                self._show_source(story)
+
+        background(self, lambda: Together(group, self.folder, story(runs(self.folder), group), lambda folder: known.get(folder) or RunData(folder)), then, self.actions.problem)
+
+    def _show_source(self, run: RunData | Together) -> None:
         new = run is not self.source
         self.source = run
         self.of.blockSignals(True)
@@ -295,19 +331,23 @@ class VideoPanel(QWidget):
 
     def _work_out(self, run: RunData) -> None:
         self.drawn = time.monotonic()
-        episodes = list(run.episodes)
+        work = run.curve if isinstance(run, Together) else lambda episodes=list(run.episodes): curve_of(run, episodes)
 
         def then(found) -> None:
             if self.source is run:
                 self.curve = found
                 self._draw()
 
-        background(self, lambda: curve_of(run, episodes), then, self.actions.problem)
+        background(self, work, then, self.actions.problem)
 
     def _draw(self) -> None:
         updates, returns, _ = self.curve
         end = float(updates[-1]) if len(updates) else 1.0
-        self.plot.draw(Picture([Series("return", theme.SERIES[0], updates, returns)], axis="update", whole=(-0.015 * end, 1.015 * end)), self.view)  # room for the numbers at both ends
+        lines = [Series("return", theme.SERIES[0], updates, returns)]
+        if isinstance(self.source, Together) and len(updates):  # one line for each run, because each may have its own rewards
+            parts = [(lesson, (updates > lesson.before) & (updates <= (np.inf if lesson.end is None else lesson.before + lesson.end)) | (updates == 0) & (lesson.before == 0)) for lesson in self.source.lessons]
+            lines = [Series(lesson.run.name, theme.SERIES[k % len(theme.SERIES)], updates[at], returns[at]) for k, (lesson, at) in enumerate(parts) if at.any()]
+        self.plot.draw(Picture(lines, axis="update", whole=(-0.015 * end, 1.015 * end)), self.view)  # room for the numbers at both ends
         self.plot.canvas.getAxis("bottom").unit = ""
         self._mark()
 
@@ -315,9 +355,16 @@ class VideoPanel(QWidget):
         updates, returns, _ = self.curve
         places = []
         for k, part in enumerate(self.parts, 1):
-            if self.source and part["run"] == self.source.folder and len(updates) and (u := self._update(part)) is not None:
+            if self.source and len(updates) and (u := self._shown_at(part)) is not None:
                 places.append((k, u, float(np.interp(u, updates, returns))))
         self.plot.show_parts(places)
+
+    def _shown_at(self, part: dict) -> int | None:
+        """Where a part is on the curve, if it belongs to it."""
+        update = self._update(part)
+        if update is None or not isinstance(self.source, Together):
+            return update if self.source and part["run"] == self.source.folder else None
+        return self.source.total(part["run"], update)
 
     def _update(self, part: dict) -> int | None:
         if part["policy"].isdigit():
@@ -351,11 +398,12 @@ class VideoPanel(QWidget):
 
     def add(self, update: int) -> None:
         """A policy of the run whose curve is shown. It comes where it belongs in time, after those of other runs."""
-        part, parts = {"run": self.source.folder, "policy": str(update), "caption": "", "explained": ""}, self.parts
+        folder, own = place(self.source.lessons, update) if isinstance(self.source, Together) else (self.source.folder, update)
+        part, parts = {"run": folder, "policy": str(own), "caption": "", "explained": ""}, self.parts
         if any(p["run"] == part["run"] and p["policy"] == part["policy"] for p in parts):
             self.actions.tell(f"Update {update:,} is one of the parts already.")
             return
-        later = [i for i, p in enumerate(parts) if p["run"] == part["run"] and (self._update(p) or 0) > update]
+        later = [i for i, p in enumerate(parts) if (self._shown_at(p) or 0) > update]
         parts.insert(later[0] if later else len(parts), part)
         self._forget_undo()
         self._show_parts()
@@ -393,15 +441,16 @@ class VideoPanel(QWidget):
             if self.run is not run:
                 return
             self._keep()
-            others = [p for p in self.parts if p["run"] != source.folder]
-            self.drafts[run.folder] = others + [{"run": source.folder, "policy": p["policy"], "caption": "", "explained": p["explained"]} for p in found["parts"]]
+            mine = set(source.runs) if isinstance(source, Together) else {source.folder}
+            others = [p for p in self.parts if p["run"] not in mine]
+            self.drafts[run.folder] = others + [{"run": self.folder / p["run"] if "run" in p else source.folder, "policy": p["policy"], "caption": p.get("caption", ""), "explained": p["explained"]} for p in found["parts"]]
             self._show_parts()
 
         def failed(message: str) -> None:
             self.suggest.setEnabled(True)
             self.actions.problem(message)
 
-        self.actions.do(self, "suggest_parts", then, failed, run=str(source.folder))
+        self.actions.do(self, "suggest_parts", then, failed, run=source.group if isinstance(source, Together) else str(source.folder))
 
     def _show_parts(self) -> None:
         clear(self.grid)

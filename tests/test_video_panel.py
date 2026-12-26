@@ -201,3 +201,23 @@ def test_finished_videos_are_listed_and_a_robot_without_yars_cannot_be_filmed(ap
     assert "could not be opened" in panel.said[-1][0]
     panel.show_run(None)
     assert "Choose a run" in panel.cannot.text()
+
+
+def test_runs_that_go_on_from_each_other_share_one_curve(panel, app, tmp_path):
+    runs = tmp_path / "runs"
+    for name, start in (("lesson-1", None), ("lesson-2", {"run": "lesson-1", "update": 40, "steps": 1})):
+        shutil.copytree(runs / "walk", runs / name)
+        config = json.loads((runs / name / "config.json").read_text())
+        (runs / name / "config.json").write_text(json.dumps(config | {"name": name, "from": start}))
+    panel.show_run(RunData(runs / "lesson-2"))
+    spin(app, lambda: panel.of.findText("lesson, all runs") >= 0)
+    panel.of.setCurrentText("lesson, all runs")
+    spin(app, lambda: len(panel.curve[0]) and panel.curve[0][-1] == 100)  # 40 of the first one, 60 of the second
+    assert panel.curve[2] == [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+    for update in (70, 0, 40):
+        panel.add(update)
+    assert [(p["run"].name, p["policy"]) for p in panel.parts] == [("lesson-1", "0"), ("lesson-1", "40"), ("lesson-2", "30")]
+    assert [panel._shown_at(p) for p in panel.parts] == [0, 40, 70]
+    panel._suggest()
+    spin(app, lambda: any(p["caption"] == "Lesson 2 of 2" for p in panel.parts))
+    assert [p["run"].name for p in panel.parts] == ["lesson-1", "lesson-1", "lesson-2"]

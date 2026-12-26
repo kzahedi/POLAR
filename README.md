@@ -68,6 +68,8 @@ On a Mac a message tells you when a run is finished, has a problem or has levell
 
 Runs work in the background and go on when the window is closed. Each is a folder in `~/POLAR/runs` with plain files (JSON, JSON lines, npz), so they are easy to read with other programs. For another place, such as a large drive, add `"root": "/path/to/folder"` to `~/.polar/settings.json`; runs and videos are kept there. A run keeps everything it records until you delete it with `polar delete`.
 
+Runs whose names differ only in the number at the end, such as `walk-1` and `walk-2`, stand together in the list. A click on their common name folds them.
+
 A right click on a run in the window shows what can be done with it. The same in the terminal:
 
 ```sh
@@ -133,11 +135,14 @@ This films the policies of these updates and puts next to the robot which feet s
 .venv/bin/polar video svenja-1 "0==Her feet still slide." "100==Now they hold." --views side front top --slow 2
 ```
 
-If a robot has learned in several runs, each beginning with the policy of the one before, a video can tell the whole story. Take the parts from each run; the updates are then counted from the very first run, and the learning curve shows all of them side by side, each with its own rewards:
+If a robot has learned in several runs, each beginning with the policy of the one before, call them `walk-1`, `walk-2` and so on. POLAR then knows them as `walk`, and a video tells the whole story: the updates are counted from the very first run, and the learning curve shows all of them side by side, each with its own rewards.
 
 ```sh
-.venv/bin/polar video lesson-1 0 200 lesson-2:50 lesson-2:500 lesson-3:800 --title "From nothing to walking"
+.venv/bin/polar video walk                       # the beginning, and what each run has brought
+.venv/bin/polar video walk 0 200 "700=She walks"  # updates of all runs together
 ```
+
+In the Video tab choose "walk, all runs" above the learning curve.
 
 The views are `front`, `side`, `top` and `low`, which goes once round the robot in each part of the video, however long it is.
 

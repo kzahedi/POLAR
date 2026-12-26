@@ -37,6 +37,21 @@ def suggest(run: RunData) -> list[dict]:
     return [start, *(found[u] for u in sorted(found)), *end]
 
 
+def suggest_all(found: list) -> list[dict]:
+    """For several runs that go on from each other: the beginning, and what the robot can do after each of them."""
+    from polar.groups import saved
+
+    parts = [suggest(RunData(found[0].run))[0] | {"run": found[0].run.name}]
+    for k, lesson in enumerate(found, 1):
+        if lesson.end is None:
+            last = suggest(RunData(lesson.run))[-1]["policy"]
+        else:
+            last = str(max((s for s in saved(lesson.run) if s <= lesson.end), default="last"))
+        if (lesson.run.name, last) != (parts[-1]["run"], parts[-1]["policy"]):
+            parts.append(_part(last, f"lesson {k}", "") | {"run": lesson.run.name, "caption": f"Lesson {k} of {len(found)}"})
+    return parts
+
+
 def _part(policy: str, stage: str, explained: str) -> dict:
     return {"policy": policy, "stage": stage, "explained": explained}
 

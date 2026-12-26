@@ -52,8 +52,8 @@ def main(arguments: list[str] | None = None) -> int:
     mark.add_argument("--note", help='what you want to remember about it; "" takes the note away')
     mark.add_argument("--star", action=argparse.BooleanOptionalAction, help="starred runs come first in the window")
     video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run in YARS, with its steps, its network and the learning curve. Needs ffmpeg.")
-    video.add_argument("run", help="name of the run")
-    video.add_argument("policies", nargs="+", help='numbers of updates, "best" or "newest"; from another run, with a caption and a sentence in the picture: "svenja-3:0=Her first steps=Her feet still slide"')
+    video.add_argument("run", help='name of the run, or of several that go on from each other: "svenja-final" for svenja-final-1, svenja-final-2 and so on. Updates are then counted from the first one')
+    video.add_argument("policies", nargs="*", help='numbers of updates, "best" or "newest"; from another run, with a caption and a sentence in the picture: "svenja-3:0=Her first steps=Her feet still slide". For several runs none are needed: then it shows the beginning and what each run has brought')
     video.add_argument("--out", default="", help="the file (in the folder videos of POLAR)")
     video.add_argument("--seconds", type=float, default=12.0, help="for each policy (12)")
     video.add_argument("--fps", type=int, default=25, help="pictures per second (25)")
@@ -177,8 +177,16 @@ def _show_test(columns: list[tuple[str, dict]]) -> None:
 def _show_all(found: dict) -> None:
     if not found["runs"]:
         print(f'No runs yet in {found["folder"]}. Make one: polar new pole --start')
-    for r in found["runs"]:
-        print(f'{r["run"]:24} {r["state"]:9} {r["steps"]:>11,} of {r["until"] or 0:,} steps  {r["steps_per_second"] or 0:6.0f} per second  {r["simulators"]} simulators  {r["message"]}')
+    seen, rows = set(), []
+    for r in found["runs"]:  # those of a group together, where the first of them is
+        if r.get("group") not in seen:
+            rows += [r] if not r.get("group") else [x for x in found["runs"] if x.get("group") == r["group"]]
+            seen |= {r["group"]} if r.get("group") else set()
+    for r in rows:
+        if r.get("group") in seen:
+            seen.remove(r["group"])
+            print(r["group"])
+        print(f'{("  " if r.get("group") else "") + r["run"]:24} {r["state"]:9} {r["steps"]:>11,} of {r["until"] or 0:,} steps  {r["steps_per_second"] or 0:6.0f} per second  {r["simulators"]} simulators  {r["message"]}')
 
 
 if __name__ == "__main__":
