@@ -75,6 +75,25 @@ def test_a_policy_with_more_inputs_acts_as_before():
 
 
 @REAL
+def test_the_speed_is_that_of_the_world_also_when_the_robot_has_turned():
+    env = make_env(TASK, {"path": "straight", "start_noise": 0.0})
+    try:
+        env.reset(1)
+        t, a, seen = env.task, np.zeros(21), []
+        a[[i for i, c in enumerate(env.info.actions) if c.name.endswith(("waist yaw", "hip yaw", "hip pitch"))]] = 1  # it twists and falls over
+        for _ in range(150):
+            x, y = t.x, t.y
+            t.drive(t.command(a))
+            t._read()
+            seen.append((np.hypot(t.vx - (t.x - x) * 50, t.vy - (t.y - y) * 50), abs(t.yaw), np.hypot(t.vx, t.vy)))
+        off, yaw, speed = np.array(seen).T
+        turned = (yaw > 40) & (speed > 0.2)
+        assert turned.sum() > 10 and np.median(off[turned] / speed[turned]) < 0.3
+    finally:
+        env.close()
+
+
+@REAL
 def test_the_real_robot_begins_on_its_path():
     env = make_env(TASK, {"path": "eight"})
     try:

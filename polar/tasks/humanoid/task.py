@@ -65,6 +65,7 @@ class Humanoid(Task):
         xyz = {"x": True, "y": True, "z": True}
         for s in SIDES:  # only for the reward and the measures; the policy does not see them
             robot["sensors"] += [{"#tag": "position", "name": f"place {s}", "object_name": f"{s} foot", "coordinates": xyz}, {"#tag": "orientation", "name": f"turn {s}", "object_name": f"{s} foot", "coordinates": xyz}]
+        next(s for s in robot["sensors"] if s["name"] == "velocity pelvis")["global"] = True  # along the axes of the world. Otherwise they turn with the robot, and after a curve forward would count as sideways
         robot["sensors"].append({"#tag": "orientation", "name": "turn torso", "object_name": "torso", "coordinates": xyz})
 
     def prepare(self) -> None:
