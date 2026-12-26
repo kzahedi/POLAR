@@ -108,6 +108,12 @@ class Player:
         self.pushed = 0  # steps that are left of a push
         self.command = np.zeros(len(env.info.actions), np.float32)
         self.signal_names: list[str] = []
+        try:  # a run that is older than its task may know other reward terms, and whoever shows this goes by the run
+            known = [r["name"] for r in json.loads((folder / "task.json").read_text())["rewards"]]
+        except (OSError, ValueError, KeyError):
+            known = [r.name for r in env.info.rewards]
+        today = {r.name: i for i, r in enumerate(env.info.rewards)}
+        self._terms = [today.get(n, len(today)) for n in known]
         self.load()
         self.begin()
 
@@ -195,7 +201,7 @@ class Player:
         value = float(look.get("value", np.nan))
         done = s.ended or ("time is up" if s.timeout else "")
         self.out.step({"step": self.total, "episode": self.episode, "observation": short(self.observation), "action": action if isinstance(action, int) else short(action),
-                       "mean": short(look["mean"]), "spread": short(look["spread"]), "value": round(value, 4) if np.isfinite(value) else None, "rewards": short(s.rewards),
+                       "mean": short(look["mean"]), "spread": short(look["spread"]), "value": round(value, 4) if np.isfinite(value) else None, "rewards": short(np.append(s.rewards, 0.0)[self._terms]),
                        "signals": short([signals.get(n, 0.0) for n in self.signal_names]), "state": int(self.state), "ended": done, "failed": bool(s.ended)})
         self.observation, self.state = np.asarray(s.observation, np.float32), self.env.state()
         if done:

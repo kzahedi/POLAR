@@ -245,3 +245,19 @@ def test_live_panel_with_the_pole(app, folder, tmp_path):  # noqa: F811
     until(app, lambda: panel.memory.n > 5)
     panel.process.kill()  # a crash
     assert until(app, lambda: not panel.playing, 5) and "unexpectedly" in panel.about.text()
+
+
+def test_a_run_that_is_older_than_its_task_gets_the_rewards_that_it_knows(folder):
+    info = json.loads((folder / "task.json").read_text())
+    info["rewards"] = [{"name": "gone", "weight": 1}, *info["rewards"][::-1]]
+    (folder / "task.json").write_text(json.dumps(info))
+    file = io.StringIO()
+    out = Out(file)
+    player = Player(make_env(load_task("pole")), folder, "newest", out, seed=1)
+    step, taken = player.env.step, []
+    player.env.step = lambda a: taken.append(step(a)) or taken[-1]
+    player.step()
+    player.show()
+    out.close()
+    got = next(m["steps"][0]["rewards"] for m in lines(file.getvalue()) if m["kind"] == "steps")
+    assert got == pytest.approx([0, *taken[0].rewards[::-1]], abs=1e-3)

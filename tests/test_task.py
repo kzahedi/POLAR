@@ -71,7 +71,7 @@ def test_wrong_things_are_explained(tmp_path):
 
 
 def test_all_built_in_tasks_describe_themselves():
-    assert [n for n, _, _ in tasks()] == ["pole", "svenja"]
+    assert [n for n, _, _ in tasks()] == ["humanoid", "humanoid_path", "pole", "svenja"]
     assert all(text for _, _, text in tasks())
 
 
