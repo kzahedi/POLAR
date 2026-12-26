@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from polar import rates
 from polar.policy import Policy
 from polar.run.folder import Problem, plain, read_json
 
@@ -28,6 +29,10 @@ def export(folder: Path, file: Path, to: Path | None, exports: Path) -> dict:
         "steps": _steps(p, config, task),
         "task_settings": {s["name"]: {"value": config["task"].get("settings", {}).get(s["name"], s["standard"]), "unit": s.get("unit", ""), "text": s.get("text", "")} for s in task.get("settings", [])},
     }
+    if task.get("uses_yars"):
+        solver = rates.chosen(config)
+        about |= {k: v for k, v in (("physics_per_second", task.get("physics_per_second")), ("solver_iterations", solver or task.get("robot_solver_iterations"))) if v}
+        about["simulated"] = rates.sentence(task, solver)
     numbers = {"p": p.table()} if p.kind == "table" else {"mean": p.mean_seen, "spread": p.spread_seen}
     for k, (w, b) in enumerate(p.layers(), 1):
         numbers |= {f"layer {k} weights": w, f"layer {k} bias": b}
@@ -89,6 +94,8 @@ def _words(about: dict, to: Path) -> str:
              "## Files\n\n" + "\n".join(f"- `{n}`: {t}" for n, t in FILES.items() if (to / n).exists()),
              "## From the robot to the motors\n\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(about["steps"], 1)),
              "To check it, run `python policy.py`. It compares its answers with those of POLAR."]
+    if about.get("simulated"):
+        parts.append(f"## The simulator\n\nHow the robot was simulated in YARS while the policy learned, from large to small. {about['simulated']}.")
     if about["kind"] != "table":
         parts.append("## Inputs\n\n" + table(about["inputs"]))
     parts.append("## Actions to choose from\n\n" + "\n".join(f"{i}. {c['name']}" for i, c in enumerate(about["commands"])) if choices else "## Commands\n\n" + table(about["commands"]))

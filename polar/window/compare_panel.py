@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QListWidget, QListWidgetItem, QWidget
 
+from polar.run import changes
 from polar.rundata import RunData, runs
 from polar.window import theme, words
 from polar.window.columns import TEST, columns, smooth
@@ -83,6 +84,10 @@ def settings_of(run: RunData) -> dict[str, str]:
     out |= {f"Task: {words.plain(n)}": words.exact(v) for n, v in c.get("task", {}).get("settings", {}).items()}
     out |= {f"Loss {n}": words.exact(t["weight"]) if t.get("on", True) else "off" for n, t in c.get("losses", {}).items()}
     out |= {f"Reward {n}": words.exact(w) for n, w in c.get("rewards", {}).items()}
+    for o in changes.options(run.task or {}):
+        value = changes.option(c, o["name"])
+        name = words.option(o["name"])
+        out[name[:1].upper() + name[1:]] = "as the robot file" if name == "solver iterations" and not value else words.exact(value)
     return out | {"Simulators": str(c.get("simulators", "")), "Seed": str(c.get("seed", ""))}
 
 

@@ -112,7 +112,7 @@ class SvenjaWalk(Task):
 
 - The number can be set from 1 up to the processor cores less two. It starts at 2.
 - More: new ones start at once and join with their first episode. Fewer: a simulator finishes its episode and closes. No data is lost.
-- PPO always learns from the same number of steps per update, whatever the number of simulators. More of them only make it faster.
+- PPO always learns from the same number of steps per update (a step is one decision of the policy, see [README](../README.md#decisions-physics-steps-and-solver-iterations)), whatever the number of simulators. More of them only make it faster.
 - Watching the robot uses one of them. The total never goes above the number that was set.
 - Measured: one YARS gives about 600 steps per second for Svenja. Two would need about 14 minutes for a million steps if they do not slow each other down; the time for learning comes on top.
 

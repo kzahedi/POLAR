@@ -264,7 +264,8 @@ class TaskPanel(QWidget):
         facts.setColumnStretch(1, 1)
         for i, (name, value) in enumerate((
             ("Episode", f"at most {words.span(task['max_steps'] / rate)}, {task['max_steps']:,} steps"),
-            ("Commands", f"{words.short(rate)} per second"),
+            ("Decisions", f"{words.short(rate)} per second"),
+            *([("Physics", f"{words.short(physics)} steps per second, {words.short(physics / rate)} per decision")] if (physics := task.get("physics_per_second")) else []),
             ("Discount", f"{task['discount']:g}, looks about {words.span(round(ahead / rate, 1)) if ahead / rate >= 1 else words.short(ahead / rate) + ' s'} ahead"),
             ("Simulator", "YARS" if task.get("uses_yars") else "built in"),
             ("Teacher", "yes, a gait to copy at first" if task.get("has_teacher") else "none"),

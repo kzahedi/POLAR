@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from polar.body import Axis, Body, Joint, inside, load, turns
+from polar.body import Axis, Body, Joint, inside, load, number, turns
 from polar.yars import YarsError, find_yars
 
 GRAVITY = 9.81
@@ -58,9 +58,9 @@ def _about(value: float) -> str:
 # ---- The robot alone -------------------------------------------------------------------------------------------------
 
 
-def look(body: Body, robot: dict, environment: dict, folder: Path, switch: str = "") -> list[Finding]:
+def look(body: Body, robot: dict, environment: dict, folder: Path, switch: str = "", simulator: dict | None = None) -> list[Finding]:
     """All that is suspicious about a robot, the serious things first. switch: the setting of the task that lets its parts collide."""
-    found = [*_files(body, robot, folder), *_joints(body), *_masses(body), *_collisions(body, switch), *_strength(body), *_grip(body, environment)]
+    found = [*_files(body, robot, folder), *_frequencies(robot, simulator or {}), *_joints(body), *_masses(body), *_collisions(body, switch), *_strength(body), *_grip(body, environment)]
     return sorted(found, key=lambda f: not f.serious)
 
 
@@ -86,6 +86,19 @@ def _files(body: Body, robot: dict, folder: Path) -> list[Finding]:
     if body.nowhere:
         out.append(Finding("joints to nowhere", True, f"Joints name parts that do not exist: {_some([f'{j} ({p})' for j, p in body.nowhere])}", "YARS cannot build the robot.", "Correct the names of the parts in these joints."))
     return out
+
+
+def _frequencies(robot: dict, simulator: dict) -> list[Finding]:
+    """YARS looks at this while it starts, and ends if it does not fit."""
+    controller = inside(robot, "controller")
+    if not controller:
+        return []
+    physics, decisions = (int(number(d.get("frequency")) or 0) for d in (simulator, controller))
+    decisions = decisions or 10  # what YARS takes if the file does not say it
+    if physics <= 0 or decisions < 0 or physics % decisions == 0:
+        return []
+    fits = " or ".join(str(n * decisions) for n in (physics // decisions, physics // decisions + 1) if n)
+    return [Finding("uneven frequencies", True, "The physics steps cannot be shared out evenly among the decisions of the policy", f"The robot file wants {physics} physics steps and {decisions} decisions per second, that is {physics / decisions:.3g} physics steps for each decision. YARS needs a whole number there and ends as soon as it is started.", f'Change the "frequency" of the "simulator" in the robot file, for example to {fits}, or that of the "controller".')]
 
 
 def _axes(body: Body) -> list[tuple[Joint, Axis]]:
@@ -326,13 +339,13 @@ class Checker:
         robot = whole["robots"][0]
         robot = robot.get("robot", robot)
         build(robot)
-        environment = whole.get("environment") or {}
-        key = hashlib.sha256(json.dumps([str(file), switch, robot, environment], sort_keys=True, default=str).encode()).hexdigest()
+        environment, simulator = whole.get("environment") or {}, inside(whole, "simulator")
+        key = hashlib.sha256(json.dumps([str(file), switch, robot, environment, simulator], sort_keys=True, default=str).encode()).hexdigest()
         with self.lock:
             if key not in self.robots:
                 body = Body(robot, file.parent)
                 _forget(self.robots, 8)
-                self.robots[key] = body, robot, look(body, robot, environment, file.parent, switch)
+                self.robots[key] = body, robot, look(body, robot, environment, file.parent, switch, simulator)
             return key, *self.robots[key]
 
     def task(self, task_class: type, settings: dict | None = None) -> tuple[str, Body, dict, list[Finding]] | None:
@@ -367,7 +380,7 @@ class Checker:
         if bad:
             each = "; ".join(f"{' with '.join(r['parts'])} in {max(1, round(100 * r['share']))} % of the time, up to {_length(r['deepest_m'])} deep" for r in bad[:3])
             if body.selves:
-                means, do = "They collide, but the simulator does not calculate exactly enough to keep them apart.", 'Give the simulator more "iterations" for each step, or make the joints slower.'
+                means, do = "They collide, but the simulator does not calculate exactly enough to keep them apart.", "Raise the solver iterations of the run, or make the joints slower."
             else:
                 means, do = "The policy already makes use of it, so its movement is one that no real body can do.", "Let the parts collide, and begin a new run with that. What this one learned may need another movement then."
             out.append(Finding("went through each other", True, "Parts went into each other while it learned", f"In the last {f'{looked} recordings' if looked > 1 else 'recording'}: {each}. {means}", do))

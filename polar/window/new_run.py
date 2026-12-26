@@ -15,6 +15,7 @@ from polar.window import theme, words
 from polar.window.actions import Actions
 from polar.window.forms import NumberEdit, SettingsForm, arrow
 from polar.window.method_panel import LossRow
+from polar.window.rates_box import RatesBox
 from polar.window.robot_check import RobotCheck
 from polar.window.widgets import Scroll, Segments, Stepper, app_font, button, clear, column, row, rule, set_state, text
 
@@ -96,6 +97,7 @@ class NewRun(QDialog):
         self.forms: dict[str, SettingsForm] = {}
         self.losses: dict[str, LossRow] = {}
         self.shape: tuple | None = None
+        self.rates, self.info, self.informed = RatesBox(), {}, None  # what the task says about itself with these settings
         self.later = QTimer(self, singleShot=True, interval=350)
         self.later.timeout.connect(self._plan)
 
@@ -240,7 +242,7 @@ class NewRun(QDialog):
     def _forget(self) -> None:
         """What was set for another task or method means nothing for this one."""
         self.number += 1
-        self.found, self.forms, self.losses, self.shape = {}, {}, {}, None
+        self.found, self.forms, self.losses, self.shape, self.info, self.informed = {}, {}, {}, None, {}, None
         self.robot.forget()
         for page in (self.settings_page, self.reward_page):
             clear(page.inner)
@@ -361,17 +363,36 @@ class NewRun(QDialog):
                 self.source.setCurrentIndex(0)
         self._sources()
         self._say_what_it_brings()
-        self.robot.watch.task(found["task"], kept["task_settings"] | self._changes().get("task_settings", {}))
+        settings = kept["task_settings"] | self._changes().get("task_settings", {})
+        self.robot.watch.task(found["task"], settings)
+        self._inform(found["task"], settings)
         self._check()
+
+    def _inform(self, task: str, settings: dict) -> None:
+        asked = task, str(settings)
+        if asked == self.informed:
+            return
+        self.informed = asked
+
+        def came(info: dict) -> None:
+            if self.informed == asked:
+                self.info = info
+                self._follow()
+
+        self.actions.do(self, "task", came, lambda _: None, task=task, settings=settings)
+
+    def _follow(self) -> None:
+        if {"options", "settings"} <= set(self.forms):
+            self.rates.follow(self.info, self.forms["options"], self.forms["settings"])
 
     def _build(self, found: dict, kept: dict) -> None:
         """The forms. What was changed in the ones before is kept as far as it still exists."""
-        changed = self._changes()
+        changed, self.rates = self._changes(), RatesBox()
         for page in (self.settings_page, self.reward_page):
             clear(page.inner)
 
         def form(part: str, items: list[dict]) -> SettingsForm:
-            made = self.forms[part] = SettingsForm(items, kept[part])
+            made = self.forms[part] = SettingsForm(items, kept[part], below={"solver_iterations": self.rates} if part == "options" else None)
             for name, value in changed.get(part, {}).items():
                 if name in made.rows:
                     made.rows[name]._put(value)
@@ -511,6 +532,7 @@ class NewRun(QDialog):
         self.start.setText("Add to the queue" if after else "Start")
         self.waits.setText(WAITS.format(first=after) + " So the two never work at the same time." if after else "It works beside other runs that are going on, with simulators of its own.")
         self._show_difference()
+        self._follow()
         chosen = self.found if self.like else self.asked and self.methods.currentItem() and self.methods.currentItem().isSelected()
         ready = bool(chosen and not wrong)
         self.start.setEnabled(ready)

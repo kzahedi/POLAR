@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, TextIO
 
-from polar import __version__
+from polar import __version__, rates
 from polar.commands import Commands
 from polar.run.control import ask
 from polar.run.folder import Problem
@@ -25,10 +25,11 @@ ONLY_WINDOW = ("show", "picture")
 WITH_NAME = ("change", "add_loss", "delete", "rename", "new_run", "start_after", "test_policy", "test_series")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes
 
-HELP = """POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
+HELP = f"""POLAR trains and analyses policies for robots with reinforcement learning. A run is one training, in a folder of its own; it works in the background, also when nobody watches.
 Usual order: status; tasks and methods to see what there is; new_run; start; then metrics now and then. To improve a run use settings and change_settings, always with a "why", because the person sees it in the curves. Judge by the measures and by tests or test_policy, not only by the return: a policy can exploit the reward.
 Learning takes minutes to days. Start or change something, tell the person, and look again later instead of asking all the time.
-Use check before a new run learns: it says what is suspicious about the robot, such as parts that pass through each other."""
+Use check before a new run learns: it says what is suspicious about the robot, such as parts that pass through each other.
+{rates.WORDS}"""
 
 TEXT, WHOLE, NUMBER, SWITCH = ({"type": t} for t in ("string", "integer", "number", "boolean"))
 RUN = TEXT | {"description": "Name of the run. Empty: the one that is working, or else the newest."}
@@ -39,6 +40,9 @@ WHY = TEXT | {"description": "The reason, in one sentence. The person reads it n
 
 def _object(text: str) -> dict:
     return {"type": "object", "description": text}
+
+
+OPTIONS = _object(f'Options of every run: {{"solver_iterations": 125, "test_every": 50, "stop_when_level": true}}. solver_iterations: {rates.SOLVER[0].lower()}{rates.SOLVER[1:]}. settings explains them')
 
 
 def _tool(command: str, text: str, properties: dict | None = None, required: tuple = (), reads: bool = True, destroys: bool = False) -> dict:
@@ -66,7 +70,7 @@ TOOLS = {
         "simulators": WHOLE | {"description": "How many simulators work at the same time. They only change the speed. 2 if not given."},
         "seed": WHOLE,
         "until": WHOLE | {"description": "The run ends after this many steps."},
-        "options": _object('Options of every run: {"iterations": 125, "test_every": 50, "stop_when_level": true}. settings explains them'),
+        "options": OPTIONS,
         "random_starts": WHOLE | {"description": "So many runs that differ only in their random numbers, one after the other. One run alone cannot show what was luck. 1 if not given."},
         "start": SWITCH | {"description": "Start it at once."},
     }, reads=False),
@@ -86,7 +90,7 @@ TOOLS = {
         "task": _object("Settings of the task itself"),
         "simulators": WHOLE | {"description": "Ask the person before using more than they chose: each needs a processor core."},
         "until": WHOLE | {"description": "The run ends after this many steps."},
-        "options": _object('Options of every run: {"iterations": 125, "test_every": 50, "stop_when_level": true}. settings explains them'),
+        "options": OPTIONS,
         "why": WHY,
     }, ("why",), reads=False),
     "add_loss": _tool("add_loss", "Adds a loss term of your own from a Python file with `def loss(batch): ...` that returns a number, or loads a changed file again.", {"file": TEXT | {"description": "Full path of the file"}, "run": RUN, "weight": NUMBER, "why": WHY}, ("file", "why"), reads=False),

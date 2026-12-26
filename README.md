@@ -62,7 +62,7 @@ A run with the same settings, and after it one that begins with the best policy 
 
 If the run that others wait for is stopped or has a problem, they wait until it has gone on and finished. `polar after third` takes a run out of the queue.
 
-`polar check` says what is suspicious about the robot of a run: parts that pass through each other, joints that are too weak, feet without friction and more, each with what to do. With `--task` it looks at a task or a robot file of YARS before there is a run. The window shows the same when you make a run and in the tab Task.
+`polar check` says what is suspicious about the robot of a run: parts that pass through each other, joints that are too weak, feet without friction, frequencies that do not fit together and more, each with what to do. With `--task` it looks at a task or a robot file of YARS before there is a run. The window shows the same when you make a run and in the tab Task.
 
 On a Mac a message tells you when a run is finished, has a problem or has levelled off, as long as the window is open. The switch for it is at the lower left.
 
@@ -93,7 +93,21 @@ Svenja needs the simulator [YARS](https://github.com/kzahedi/YARS). Tell POLAR w
 .venv/bin/polar new svenja --method PPO --simulators 2 --start
 ```
 
-While she learns, YARS goes over her joints and contacts 125 times in each step instead of 250 as in her file. That takes a bit more than half of the time, and she walks nearly the same. Tests, videos and Live always use 250. It is the option `iterations` of a run; 0 is the number of the file.
+### Decisions, physics steps and solver iterations
+
+Three numbers say how finely a robot is simulated, each one within the one before. For Svenja:
+
+| | | Set in |
+|---|---|---|
+| Policy decisions | 50 per second | robot file, `frequency` of the `controller` |
+| Physics steps | 200 per second, so 4 for each decision | robot file, `frequency` of the `simulator` |
+| Solver iterations | 125 within one physics step while she learns, 250 in tests, videos and Live | option `solver_iterations` of a run; robot file for the 250 |
+
+The solver of YARS goes over all joints and contacts many times within one physics step, so that the forces fit together better each time. That is a number and no frequency: the simulated time stands still meanwhile. With 125 instead of 250, learning takes a bit more than half of the time, and she walks nearly the same. 0 means the number of the robot file. Runs of an older POLAR call the option `iterations`.
+
+There must be a whole number of physics steps for each decision, otherwise YARS ends as soon as it is started. `polar check` says so.
+
+An update is something else: the network changes, for Svenja once in 8,000 decisions, which are 160 simulated seconds. Where POLAR says only "step", it means one decision.
 
 Use a YARS from 25 December 2026 or later (`e88f5cfb`). Older ones lack `damping`, which makes joints driven by torques hold like muscles, and she looks different there.
 

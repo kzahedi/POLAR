@@ -93,6 +93,11 @@ def plain(name: str) -> str:
     return " ".join(w.upper() if w in ("kl", "gae", "td", "yars") else w for w in name.replace("_", " ").split(" "))
 
 
+def option(name: str) -> str:
+    """An option of a run. Older runs call the solver iterations just iterations."""
+    return plain("solver_iterations" if name == "iterations" else name)
+
+
 def with_unit(value: str, unit: str) -> str:
     if unit.startswith("degrees"):
         return f"{value}°{unit.removeprefix('degrees')}"
@@ -164,7 +169,7 @@ def change_text(what: dict) -> str:
         kind = {"rewards": "reward ", "losses": "loss ", "settings": "", "method": "", "task": "task ", "options": ""}.get(head, head + " " if head else "")
         old, new = pair if isinstance(pair, (list, tuple)) and len(pair) == 2 else (None, pair)
         rest = rest.removesuffix("/weight").replace("/on", " switched").replace("/", " ")
-        text = f"{kind}{plain(rest)} " + (f"{exact(old)} → {exact(new)}" if old is not None else exact(new))
+        text = f"{kind}{option(rest) if head == 'options' else plain(rest)} " + (f"{exact(old)} → {exact(new)}" if old is not None else exact(new))
         parts.append(text.replace("-", MINUS) if any(isinstance(v, (int, float)) for v in (old, new)) and "-" not in rest else text)
     text = "; ".join(parts)
     return text[:1].upper() + text[1:]
