@@ -4,6 +4,10 @@ Svenja is a simulated ant with six legs and 24 joints. In this tutorial her neur
 
 ![Svenja after the fourth lesson](pictures/walk.gif)
 
+This video (1:50) shows how she walks after each lesson, in real time, next to her network, her feet on the ground and the reward:
+
+[![Video: a simulated ant learns to walk](pictures/youtube.jpg)](https://www.youtube.com/watch?v=1NK4QrECPfg)
+
 ## Why lessons?
 
 The obvious way is to reward walking from the start. We tried that, and Svenja found a poor solution: she stretched her hind legs, dragged them behind her and shuffled along. That already brings some reward, and no cost that we added later got her out of it again.

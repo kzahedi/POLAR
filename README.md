@@ -6,7 +6,9 @@
 
 The first robot is Svenja, a simulated ant with six legs and 24 joints. She learns to walk like an ant: long, even steps, and feet that hold the ground. The [tutorial](doc/tutorial.md) shows how she gets there from a network of random numbers, in four lessons.
 
-![Svenja after four lessons](doc/pictures/walk.gif)
+[![Svenja after four lessons](doc/pictures/walk.gif)](https://www.youtube.com/watch?v=1NK4QrECPfg)
+
+**[Watch how she learned it](https://www.youtube.com/watch?v=1NK4QrECPfg)** (video, 1:50): from her first fall to a minute of walking, with her neural network and her feet on the ground next to her.
 
 ## What it can do
 
