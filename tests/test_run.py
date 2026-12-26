@@ -215,6 +215,22 @@ def test_pause_change_lend_and_give_back(c):
     wait_for(lambda: status(c, "p")["lent"] == 0 and len(children(pid)) == 2)
 
 
+def test_a_run_goes_on_without_a_reward_that_is_newer(c):
+    """The curve once counted it as 0 while the method learned with its standard weight."""
+    from polar.run.runner import Runner
+
+    c.new_run("pole", name="old")
+    folder = c.folder / "old"
+    config = read_json(folder / "config.json")
+    gone = next(n for n, w in config["rewards"].items() if w)
+    del config["rewards"][gone]
+    (folder / "config.json").write_text(json.dumps(config))
+    runner = Runner(folder)
+    runner._prepare()
+    assert runner.method.reward_weights[gone] == 0 == runner.weights[runner.names.index(gone)]
+    assert next(r["weight"] for r in c.settings("old")["rewards"] if r["name"] == gone) == 0
+
+
 def test_ends_at_its_steps_and_goes_on_with_more(c):
     c.new_run("pole", name="end", settings={"steps_per_update": 2000}, until=10_000, start=True)
     assert wait_for(lambda: (s := c.status("end"))["state"] == "finished" and s)["steps"] == 10_000

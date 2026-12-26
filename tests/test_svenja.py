@@ -176,8 +176,9 @@ def test_walks_with_the_starting_gait(kind):
             s = env.step(env.teacher())
             paid += s.rewards
             assert np.isfinite(s.observation).all() and np.abs(s.observation).max() <= 5
-        m, weights = env.measures(), np.array([r.weight for r in env.info.rewards])
+        m, weights = env.measures(), np.array([r.weight * r.on for r in env.info.rewards])
         assert s.timeout and not s.ended
+        assert 1 < paid[[r.name for r in env.info.rewards].index("swinging body")] < 700  # she turns a little in each round
         assert 0.3 < m["Speed"] < 0.55 and m["Tripod"] > (0.35 if kind == "standard" else 0.5)  # with muscles her feet land less together
         # The simple gait slides so much that it earns only little more than standing still.
         least, most, more = {"simple": (1.3, 0.9, 0.0), "calculated": (1.8, 0.15, 0.1), "standard": (1.8, 0.4, 0.1)}[kind]
@@ -289,6 +290,16 @@ def test_only_high_feet_cost():
         task.gait.bottom = np.full(6, height)
         paid.append(task.high_feet())
     assert paid == pytest.approx([0, 0, 0.5, 1, 1])
+
+
+def test_swinging_to_and_fro_costs():
+    task = load_task("svenja")({})
+    said = {}
+    for turning in (0.0, 5.0, 12.5, 25.0, 100.0):
+        task.turning = turning
+        said[turning] = task.swinging_body()
+    assert list(said.values()) == pytest.approx([0, 0.2, 0.5, 1, 1])
+    assert not next(r for r in describe(load_task("svenja"), {}).rewards if r.name == "swinging body").on, "a run asks for it, it is not a standard"
 
 
 def test_an_older_run_stays_as_it_was():

@@ -174,6 +174,7 @@ class Svenja(Task):
         self.touched = 0
         self.ways: list[float] = []  # her direction in each step
         self.tilt = (s[self._pitch], s[self._roll])
+        self.turning = 0.0  # degrees per second
         self.angles = self.before = s[self._joints]
         self._read()
 
@@ -205,8 +206,9 @@ class Svenja(Task):
         self.vx, self.vy, self.vz = s[self._speeds].tolist()
 
     def after_step(self) -> None:
-        self.tilt = (self.pitch, self.roll)
+        self.tilt, way = (self.pitch, self.roll), self.yaw
         self._read()
+        self.turning = abs((self.yaw - way + 180) % 360 - 180) * self.steps_per_second
         self.gait.step(self.y, *self._feet())
         if self.time > 2:
             self.ways.append(self.yaw)
@@ -301,6 +303,11 @@ class Svenja(Task):
         """How fast the body tilts and moves up and down."""
         tilting = hypot(self.pitch - self.tilt[0], self.roll - self.tilt[1]) * self.steps_per_second
         return min(1.0, tilting / 40 + abs(self.vz) / 0.6)
+
+    @reward(-1.0, on=False)
+    def swinging_body(self) -> float:
+        """How fast her direction swings to and fro. A wood ant swings by less than 5 degrees in a round of steps (Reinhardt and Blickhan 2014)."""
+        return min(1.0, self.turning / 25)
 
     @reward(-0.5)
     def jerky_joints(self) -> float:

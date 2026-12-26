@@ -174,7 +174,7 @@ class Commands:
             "run": folder.name,
             "settings": now(method["settings"], config["method"]["settings"]),
             "losses": [{"name": n, **t, "text": texts.get(n, "")} for n, t in config["losses"].items()],
-            "rewards": [{"name": t["name"], "weight": config["rewards"].get(t["name"], t["weight"]), "standard": t["weight"], "text": t.get("text", "")} for t in task["rewards"]],
+            "rewards": [{"name": t["name"], "weight": config["rewards"].get(t["name"], 0.0), "standard": t["weight"], "text": t.get("text", "")} for t in task["rewards"]],
             "simulators": {"value": config["simulators"], "low": 1, "high": changes.most_simulators()},
             "until": config.get("until"),
             "options": [{k: v for k, v in o.items() if k != "before"} | {"value": changes.option(config, o["name"])} for o in changes.options(task)],

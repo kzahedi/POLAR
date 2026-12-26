@@ -170,7 +170,8 @@ class Runner:
         write_json(self.folder / "task.json", self.info.to_json())
         self._same_task_file()
         self.names = [r.name for r in self.info.rewards]
-        self.method = method_class(self.info, c["method"]["settings"], c["losses"], c["rewards"], c["seed"])
+        rewards = {t.name: 0.0 for t in self.info.rewards} | c["rewards"]  # a run that is older than a reward goes on without it
+        self.method = method_class(self.info, c["method"]["settings"], c["losses"], rewards, c["seed"])
         self._describe_method()
         self.goal_copy = int(c["method"]["settings"].get("pretrain_steps") or 0) if self.info.has_teacher and not c.get("from") else 0
         self._load()
