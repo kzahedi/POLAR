@@ -34,7 +34,7 @@ class OnAPath(Humanoid):
 
     def begin(self) -> None:
         self.way: np.ndarray | None = None
-        self.strayed = self.speed_off = 0.0
+        self.strayed = self.speed_off = self.astray = 0.0
         super().begin()
         self.show_path(self.way[:: ceil(0.1 / STEP)])
 
@@ -87,6 +87,7 @@ class OnAPath(Humanoid):
         super().after_step()
         if self.time > 2:
             self.strayed += abs(self.beside)
+            self.astray += abs(self.off)
             self.speed_off += abs(self.pace - self.wanted_speed)
 
     # ---- What it is told, from its own point of view
@@ -120,6 +121,11 @@ class OnAPath(Humanoid):
     def on_the_path(self) -> float:
         """How close it is to the path: 1 on it, 0.4 at 30 cm beside it."""
         return exp(-((self.beside / 0.31) ** 2))
+
+    @reward(1.0)
+    def facing_the_way(self) -> float:
+        """How well its front points where it shall: 1 for exactly there, 0.8 at 10 degrees, 0.4 at 20. Without it, the robot goes sideways through long curves until it stumbles."""
+        return exp(-((self.off / 21) ** 2))
 
     @reward(-0.5)
     def off_course(self) -> float:
@@ -157,6 +163,11 @@ class OnAPath(Humanoid):
     def speed_difference(self) -> float:
         """On average"""
         return self.speed_off / sum(self.standing) if sum(self.standing) else float("nan")
+
+    @measure(0, 60, "degrees", goal=(None, 8), name="Front turned away")
+    def turned_away(self) -> float:
+        """How far its front points away from the wanted direction, on average"""
+        return self.astray / sum(self.standing) if sum(self.standing) else float("nan")
 
     def more_signals(self) -> dict[str, float]:
         return super().more_signals() | {"beside the path": float(self.beside), "wanted speed": float(self.wanted_speed), "wanted direction": self.front}

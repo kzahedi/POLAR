@@ -57,7 +57,9 @@ def test_left_and_right():
     t.aim()
     assert t.beside == pytest.approx(0.4) and t.wanted_speed_sideways() < 0 < t.wanted_speed_forward()
     t.yaw = 20.0
+    before = t.facing_the_way()
     t.aim()
+    assert before == 1 > t.facing_the_way() == pytest.approx(0.4, abs=0.02)
     assert t.off == pytest.approx(20) and on("circle").heading[-1] > 90
 
 
