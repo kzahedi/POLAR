@@ -27,6 +27,7 @@ class OnAPath(Humanoid):
         Setting("path", "choice", "chance", "chance: another winding path in each episode, for learning. The others are to look at what it can do", choices=("chance", "straight", "circle", "eight", "slalom"), live=False),
         Setting("narrowest", "number", 2.0, "Radius of the narrowest curves. People slow down below about 1.5 m", 0.5, 20, unit="m", live=False),
         Setting("slowest", "number", 0.7, "The wanted speed changes every few seconds between this and the top speed", 0.1, 4, unit="m/s", live=False),
+        Setting("hard", "number", 0.3, "Share of the episodes with the hardest that it shall learn: the narrowest curves, long ones and from the start on, nearly at top speed. Only for the path chance, where this is rare otherwise", 0, 1, live=False, before=0.0),
         Setting("look_ahead", "number", 0.7, "It is sent to the point of the path that is this far in front of it. Small values bring it back to the path sooner, but make it sway", 0.1, 5, unit="m", live=False),
     )
     mirrored = (*Humanoid.mirrored, "wanted speed sideways", "wanted turning")
@@ -43,6 +44,7 @@ class OnAPath(Humanoid):
         """The path begins under the robot and leads straight on at first."""
         n = int((self.top_speed * self.seconds + 4) / STEP)
         s, r = np.arange(n) * STEP, max(self.narrowest, 0.5)
+        self.is_hard = self.path == "chance" and self.hard > 0 and self.rng.random() < self.hard
         if self.path == "straight":
             bend = np.zeros(n)
         elif self.path == "circle":
@@ -51,6 +53,10 @@ class OnAPath(Humanoid):
             bend = np.where((s - 1) % (4 * pi * r) < 2 * pi * r, 1 / r, -1 / r)
         elif self.path == "slalom":
             bend = np.sin((s - 1) / r) / r
+        elif self.is_hard:
+            corners = np.cumsum(np.r_[1.0, self.rng.uniform(3, 12, n // 20)])
+            sides = self.rng.choice((-1, 1)) * np.where(np.arange(len(corners)) % 2, -1, 1)  # one curve to the left, the next to the right
+            bend = sides[np.searchsorted(corners, s, "right") - 1] / r
         else:
             corners = np.cumsum(np.r_[1.0, self.rng.uniform(1, 4, n // 20)])
             bend = np.interp(s, corners, self.rng.uniform(-1, 1, len(corners)) / r)
@@ -65,6 +71,8 @@ class OnAPath(Humanoid):
         self.change = self.rng.uniform(3, 6)
 
     def any_speed(self) -> float:
+        if self.is_hard:
+            return self.rng.uniform(0.9, 1) * self.top_speed
         return self.rng.uniform(min(self.slowest, self.top_speed), self.top_speed) if self.path == "chance" else self.top_speed
 
     def aim(self) -> None:
@@ -83,6 +91,9 @@ class OnAPath(Humanoid):
             self.next_speed, self.change = self.any_speed(), self.time + self.rng.uniform(3, 6)
         self.wanted_speed += 0.03 * (self.next_speed - self.wanted_speed)
         self.show_target(self.wanted_speed * self.to[0], self.wanted_speed * self.to[1], self.front)
+
+    def way_ahead(self, far: float) -> float:
+        return float(self.heading[min(max(self.at + round(far / STEP), 0), len(self.heading) - 1)])
 
     def after_step(self) -> None:
         super().after_step()

@@ -142,6 +142,8 @@ class Humanoid(Task):
         self.lifts: list[float] = []
         self.leans: list[float] = []  # of the upper body, sideways, in degrees
         self.swings: list[list[float]] = []  # of both shoulders, in degrees
+        self.pointing: list[float] = []  # of standing feet, outwards, in degrees
+        self.widths: list[float] = []  # of the steps, in m
         self._read(first=True)
 
     def _read(self, first: bool = False) -> None:
@@ -169,6 +171,21 @@ class Humanoid(Task):
         """Where it shall go now: `to`, a direction of length 1, and `off`, how far its front is turned away from where it shall point, in degrees. Here straight on, along x."""
         self.to, self.off = (1.0, 0.0), self.yaw
 
+    def way_ahead(self, far: float) -> float:
+        """Where the way leads, in degrees, so many metres in front of the robot. Here straight on, along x."""
+        return 0.0
+
+    def look_at_the_feet(self) -> None:
+        """How far each foot points outwards from the way at its own place, in degrees, and how far the left one is to the left of the right one, in m. In a curve the way ahead has turned already, so the foot that lands in front shall point into the curve."""
+        here = radians(self.way_ahead(0.0))
+        c, s = cos(here), sin(here)
+        x, y = (self.feet[:, :2] - (self.x, self.y)).T
+        yaw = self.sensors[self._soles[:, 2]].tolist()
+        left, right = ((yaw[i] - self.way_ahead(float(x[i] * c + y[i] * s)) + 180) % 360 - 180 for i in (0, 1))
+        self.outwards = left, -right
+        across = y * c - x * s
+        self.apart = float(across[0] - across[1])
+
     def after_step(self) -> None:
         self._read()
         angles = self.sensors[self._joints] * self._degrees
@@ -183,10 +200,12 @@ class Humanoid(Task):
         self.pace += 0.04 * (self.along - self.pace)  # about half a second
         self.aside += 0.04 * (across - self.aside)
         self.effort_now = float(np.mean(self.commands[self._moved] ** 2))
+        self.look_at_the_feet()
         if self.time > 2:
             self.standing[sum(self.down)] += 1
             self.far += self.unlike
             self.leans.append(self.lean)
+            self.pointing += [o for o, d in zip(self.outwards, self.down) if d]
             self.swings.append(arms[0].tolist())
             self.gone += hypot(self.vx, self.vy) / self.steps_per_second
             self.slid += sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / self.steps_per_second
@@ -196,6 +215,7 @@ class Humanoid(Task):
                 if self.time > 2:
                     self.landings.append((i, self.time, float(self.feet[i, 0]), float(self.feet[i, 1]), self.to))
                     self.lifts.append(self.high[i])
+                    self.widths.append(self.apart)
                 self.high[i] = 0.0
             self.stood[i] = self.down[i]
 
@@ -269,6 +289,16 @@ class Humanoid(Task):
         for i in (0, 1):
             right += self.down[i] == ((p + 0.5 * i) % 1 < STANDS)
         return (right / 2 - STANDS) / (1 - STANDS)
+
+    @reward(0.8)
+    def feet_point_forwards(self) -> float:
+        """How well both feet point along the way, in a curve along the way at the place of the foot: 1 for exactly, 0.6 at 10 degrees, 0.2 at 20. Without it, a robot whose legs can turn walks with its toes inwards."""
+        return sum(exp(-((o / 15) ** 2)) for o in self.outwards) / 2
+
+    @reward(0.5)
+    def feet_under_the_body(self) -> float:
+        """Whether the feet are 10 to 20 cm apart sideways, from middle to middle: 1 within, 0.4 at 10 cm more or less. Without it, the robot walks with its legs apart."""
+        return exp(-((max(0.0, abs(self.apart - 0.15) - 0.05) / 0.1) ** 2))
 
     @reward(0.5)
     def upright(self) -> float:
@@ -351,6 +381,16 @@ class Humanoid(Task):
     def lift_height(self) -> float:
         """How high the lowest edge of a sole comes in a step"""
         return float(np.mean(self.lifts)) if self.lifts else float("nan")
+
+    @measure(-40, 40, "degrees", goal=(-5, 10), name="Feet point outwards")
+    def feet_outwards(self) -> float:
+        """How far standing feet point outwards from the way, on average. Below 0 the toes are turned inwards. In a walking person 5 to 10"""
+        return float(np.mean(self.pointing)) if self.pointing else float("nan")
+
+    @measure(0, 0.5, "m", goal=(0.05, 0.2), name="Step width")
+    def step_width(self) -> float:
+        """How far the feet are apart sideways when one lands, from middle to middle. In a walking person about 0.1. Below 0 they cross"""
+        return float(np.mean(self.widths)) if self.widths else float("nan")
 
     @measure(0, 0.5, goal=(None, 0.1), name="Slipping")
     def slipping(self) -> float:

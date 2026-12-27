@@ -65,6 +65,23 @@ def test_a_foot_that_rolls_over_its_toes_does_not_slide():
         assert t.slide == pytest.approx([slides] * 2, abs=1e-6)
 
 
+def feet(t, yaws, places):
+    """Lets the task look at two feet, the robot at 0, 0."""
+    t._soles, t.sensors, t.x, t.y = np.array([[0, 0, 0], [1, 1, 1]]), np.array(yaws, float), 0.0, 0.0
+    t.feet = np.array([(*p, 0) for p in places], float)
+    t.look_at_the_feet()
+    return t
+
+
+def test_feet_shall_point_forwards_and_be_under_the_body():
+    t = feet(TASK(), (0, 0), ((0.2, 0.07), (-0.2, -0.07)))
+    assert t.outwards == (0, 0) and t.apart == pytest.approx(0.14) and t.feet_point_forwards() == t.feet_under_the_body() == 1
+    feet(t, (-20, 20), ((0.2, 0.17), (-0.2, -0.17)))  # as humanoid-path-6 walked
+    assert t.outwards == (-20, -20) and t.feet_point_forwards() < 0.2 and t.feet_under_the_body() < 0.2
+    assert feet(t, (10, -10), ((0, 0.1), (0, -0.1))).outwards == (10, 10)
+    assert feet(t, (0, 0), ((0.2, -0.05), (-0.2, 0.05))).apart < 0 and t.feet_under_the_body() < 0.2, "crossed"
+
+
 def test_rest_keeps_the_soles_level_and_older_runs_stay_stretched():
     assert sum(REST[n] for n in ("hip pitch", "knee", "ankle pitch")) == 0
     assert settings_of(TASK, {"task": {"settings": {}}})["bent"] == 0 and TASK().bent == 1

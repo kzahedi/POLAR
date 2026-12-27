@@ -7,7 +7,7 @@ import pytest
 
 from polar.losses import Mirror, find_mirror
 from polar.policy import Policy
-from polar.task import describe, load_task, make_env
+from polar.task import describe, load_task, make_env, settings_of
 
 TASK, WALK = load_task("humanoid_path"), load_task("humanoid")
 REAL = pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts a real YARS, only with POLAR_TEST_YARS=1")
@@ -61,6 +61,29 @@ def test_left_and_right():
     t.aim()
     assert before == 1 > t.facing_the_way() == pytest.approx(0.4, abs=0.02)
     assert t.off == pytest.approx(20) and on("circle").heading[-1] > 90
+
+
+def test_in_a_curve_the_foot_in_front_points_into_it():
+    t = on("circle")  # to the left, 2 m
+    t.at, t._soles = 60, np.array([[0, 0, 0], [1, 1, 1]])
+    (t.x, t.y), a = t.way[60], np.radians(t.heading[60])
+    t.feet = np.array([(t.x + f * np.cos(a), t.y + f * np.sin(a), 0) for f in (0.3, -0.3)])
+    t.sensors = np.degrees(a) + np.array([0.3, -0.3]) / 2 * 180 / np.pi  # each along the circle at its own place
+    t.look_at_the_feet()
+    assert t.outwards == pytest.approx((0, 0), abs=1.5) and t.way_ahead(0.3) - t.way_ahead(0) == pytest.approx(8.6, abs=0.1)
+    t.sensors = np.degrees(np.array([a, a]))
+    t.look_at_the_feet()
+    assert t.outwards[0] == pytest.approx(-8.6, abs=1) == t.outwards[1]
+
+
+def test_hard_episodes_are_narrow_and_fast_and_older_runs_have_none():
+    assert settings_of(TASK, {"task": {"settings": {}}})["hard"] == 0
+    for seed in range(5):
+        t, plain = on("chance", seed, hard=1.0), on("chance", seed, hard=0.0)
+        assert t.wanted_speed >= 0.98 and (np.abs(t.bend) > 0.45).mean() > 0.6 and np.abs(np.diff(t.bend)).max() < 0.1
+        assert np.sign(t.bend[40]) != 0 and (np.abs(plain.bend) > 0.45).mean() < 0.3
+        assert not on("circle", seed, hard=1.0).is_hard
+    assert 30 < sum(on("chance", s).is_hard for s in range(200)) < 90
 
 
 def test_a_policy_with_more_inputs_acts_as_before():
