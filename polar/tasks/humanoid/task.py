@@ -9,6 +9,7 @@ from polar.task import Clock, Foot, Highlight, Rate, Task, Video, end, measure, 
 
 SIDES = ("left", "right")
 SOLE = np.array([-0.125, 0.125])  # m, heel and toes from the middle of a foot
+SOFT = 0.15  # m/s, a foot that comes down as slowly as this lands softly
 STANDS = 0.62  # share of a stride for which a foot stands in a walking person
 # How the joints of a walking person move, in degrees, from one landing of the heel to the next: moment of the stride in
 # percent, and angle. Typical curves as in textbooks on gait (Winter; Perry and Burnfield), rounded. The hip counts from a
@@ -153,6 +154,9 @@ class Humanoid(Task):
         self.standing = [0, 0, 0]  # steps with no, one and both feet on the ground
         self.slid = self.gone = self.effort_sum = self.far = 0.0
         self.high = [0.0, 0.0]
+        self.sinks = [0.0, 0.0]  # how fast the lowest edge of each foot came down in the last step, in m/s
+        self.hits = 0.0  # how hard the feet that landed in this step came down
+        self.landed: list[float] = []  # the speeds of all landings
         self.lifts: list[float] = []
         self.leans: list[float] = []  # of the upper body, sideways, in degrees
         self.swings: list[list[float]] = []  # of both shoulders, in degrees
@@ -200,8 +204,18 @@ class Humanoid(Task):
         across = y * c - x * s
         self.apart = float(across[0] - across[1])
 
+    def feel_the_landing(self, before: np.ndarray, were_down: list) -> None:
+        """How fast a foot came down that lands now. In the step in which it lands the ground stops it already, so the one before counts as well."""
+        now = ((before - self.bottom) * self.steps_per_second).tolist()
+        hits = [max(a, b) for a, b, down, was in zip(now, self.sinks, self.down, were_down) if down and not was]
+        self.sinks, self.hits = now, sum(min(1.0, max(0.0, v - SOFT) / 0.6) for v in hits)
+        if self.time > 2:
+            self.landed += hits
+
     def after_step(self) -> None:
+        before, were_down = self.bottom, self.down
         self._read()
+        self.feel_the_landing(before, were_down)
         angles = self.sensors[self._joints] * self._degrees
         moved = angles - self.angles
         self.jerk = float(np.abs(moved - self.moved)[self._moved].mean()) * self.steps_per_second  # degrees per second
@@ -321,6 +335,11 @@ class Humanoid(Task):
         """How far the feet point away from the way, or from a little outwards (toes_out), in a curve from the way at the place of the foot: 1 at 30 degrees. Without it, a robot whose legs can turn walks with its toes inwards. A cost, because a reward for straight feet is also paid for standing still, and then the robot hops with its feet side by side."""
         return sum(min(1.0, abs(o - self.toes_out) / 30) for o in self.outwards) / 2
 
+    @reward(-6.0)
+    def hard_landing(self) -> float:
+        """How hard a foot hits the ground, only in the step in which it lands: 0 up to 0.15 m/s, 1 at 0.75. The weight is large because this is one step of about 28."""
+        return self.hits
+
     @reward(-0.6)
     def feet_apart(self) -> float:
         """How much more than 20 cm the feet are apart sideways, or less than 10, from middle to middle: 1 at 20 cm too much."""
@@ -417,6 +436,11 @@ class Humanoid(Task):
     def step_width(self) -> float:
         """How far the feet are apart sideways when one lands, from middle to middle. In a walking person about 0.1. Below 0 they cross"""
         return float(np.mean(self.widths)) if self.widths else float("nan")
+
+    @measure(0, 1, "m/s", goal=(None, 0.4), name="Speed of landing")
+    def landing_speed(self) -> float:
+        """How fast the lowest edge of a foot comes down when it meets the ground"""
+        return float(np.mean(self.landed)) if self.landed else float("nan")
 
     @measure(0, 0.5, goal=(None, 0.1), name="Slipping")
     def slipping(self) -> float:

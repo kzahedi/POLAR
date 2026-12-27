@@ -55,6 +55,17 @@ def test_a_twist_of_the_waist_costs_only_beyond_that_of_a_person():
         assert t.twisting_waist() == pytest.approx(cost)
 
 
+def test_a_hard_landing_costs_once():
+    t = TASK()
+    t.steps, t.sinks, t.landed, costs = 200, [0.0, 0.0], [], []
+    heights = [0.030, 0.021, 0.012, 0.003, 0.0, 0.0]  # 0.45 m/s
+    for a, b in zip(heights, heights[1:]):
+        t.bottom, t.down = np.array([b, 0.0]), [b == 0, True]
+        t.feel_the_landing(np.array([a, 0.0]), [a == 0, True])
+        costs.append(t.hard_landing())
+    assert costs == pytest.approx([0, 0, 0, 0.5, 0]) and t.landing_speed() == pytest.approx(0.45)
+
+
 def test_standing_on_both_feet_brings_nothing_for_the_rhythm():
     t, got = TASK(), []
     t.down = [True, True]
