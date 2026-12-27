@@ -66,6 +66,12 @@ def test_a_hard_landing_costs_once():
     assert costs == pytest.approx([0, 0, 0, 0.5, 0]) and t.landing_speed() == pytest.approx(0.45)
 
 
+def test_the_legs_are_compared_more_strictly_than_in_older_runs():
+    t, old = TASK(), TASK({"likeness": settings_of(TASK, {"task": {"settings": {}}})["likeness"]})
+    t.unlike = old.unlike = 4.0
+    assert old.like_a_person() == pytest.approx(0.90, abs=0.01) and t.like_a_person() == pytest.approx(0.72, abs=0.01)
+
+
 def test_standing_on_both_feet_brings_nothing_for_the_rhythm():
     t, got = TASK(), []
     t.down = [True, True]

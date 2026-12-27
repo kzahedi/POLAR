@@ -58,6 +58,7 @@ class Humanoid(Task):
         Setting("bent", "number", 1.0, "How much hips, knees, ankles and elbows are bent if the policy commands nothing. 0: all stretched, then knees and elbows easily stay at the end of their range", 0, 2, live=False, before=0.0),
         Setting("hip_turn", "number", 35.0, "How far the policy can turn a leg inwards or outwards. A robot that walks through curves needs more than 15", 5, 60, unit="degrees", live=False, before=15.0),
         Setting("toes_out", "number", 6.0, "How far the feet shall point outwards. In a walking person 5 to 10", -30, 30, unit="degrees", live=False, before=0.0),
+        Setting("likeness", "number", 7.0, "How strictly the legs are compared with those of a person: the reward falls to 0.4 if hips, knees and ankles are this many degrees off on average. A robot that begins from random numbers learns more easily with 12.5", 2, 40, unit="degrees", live=False, before=12.5),
         Setting("arms_back", "number", 7.0, "How much further the upper arms swing back than forward: the middle of the swing is this far behind the body. In a walking person about 7", -30, 30, unit="degrees", live=False, before=0.0),
     )
     observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
@@ -301,8 +302,8 @@ class Humanoid(Task):
 
     @reward(1.0)
     def like_a_person(self) -> float:
-        """How close hips, knees and ankles are to those of a walking person at this moment of the stride: 1 for the same, 0.4 if they are 12 degrees off on average."""
-        return exp(-((self.unlike / 12.5) ** 2))
+        """How close hips, knees and ankles are to those of a walking person at this moment of the stride: 1 for the same, 0.4 if they are as many degrees off on average as the setting "likeness" says."""
+        return exp(-((self.unlike / self.likeness) ** 2))
 
     @reward(0.6)
     def swinging_arms(self) -> float:
