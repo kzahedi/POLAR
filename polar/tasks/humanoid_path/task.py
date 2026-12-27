@@ -1,6 +1,6 @@
 """The humanoid robot walks along a path that is painted on the ground, at a wanted speed. It needs to walk already, so begin with a policy of the task humanoid."""
 
-from math import atan2, ceil, cos, degrees, exp, hypot, pi, radians, sin
+from math import atan2, ceil, cos, degrees, exp, hypot, pi, radians, sin, sqrt
 
 import numpy as np
 
@@ -32,6 +32,7 @@ class OnAPath(Humanoid):
         Setting("hard", "number", 0.3, "Share of the episodes with the hardest that it shall learn: the narrowest curves, long ones and from the start on, nearly at top speed. Only for the path chance, where this is rare otherwise", 0, 1, live=False, before=0.0),
         Setting("suited", "number", 0.4, "How much the time for a stride follows the speed, as in people, who take shorter and slower steps when they stroll: time = rhythm * (1.3 m/s / speed) ** suited. The movements of the legs get smaller as well. 0: the same rhythm at every speed", 0, 1, live=False, before=0.0),
         Setting("stops", "number", 0.2, "It begins standing and sets off after a moment, and with this chance it shall stop and stand for a while whenever the wanted speed changes. 0: it shall walk at once and all the time", 0, 1, live=False, before=0.0),
+        Setting("curve_pull", "number", 0.7, "It is told to slow down before narrow curves, as people do, so that the pull to the outside stays below this: 1.2 m/s in a curve of 2 m, 0.8 in one of 1 m. 0: as fast as on the straight", 0, 10, unit="m/s²", live=False, before=0.0),
         Setting("look_ahead", "number", 0.7, "It is sent to the point of the path that is this far in front of it. Small values bring it back to the path sooner, but make it sway", 0.1, 5, unit="m", live=False),
     )
     mirrored = (*Humanoid.mirrored, "wanted speed sideways", "wanted turning")
@@ -102,7 +103,10 @@ class OnAPath(Humanoid):
         if self.time >= self.change:
             stop = self.stops > 0 and self.next_speed > 0 and self.rng.random() < self.stops
             self.next_speed, self.change = (0.0, self.time + self.rng.uniform(2, 4)) if stop else (self.any_speed(), self.time + self.rng.uniform(3, 6))
-        self.wanted_speed += 0.03 * (self.next_speed - self.wanted_speed)
+        goal = self.next_speed
+        if self.curve_pull and (bend := float(np.abs(self.bend[self.at : self.at + 20]).max())) > 0:  # the next metre
+            goal = min(goal, sqrt(self.curve_pull / bend))
+        self.wanted_speed += 0.03 * (goal - self.wanted_speed)
         self.show_target(self.wanted_speed * self.to[0], self.wanted_speed * self.to[1], self.front)
 
     def way_ahead(self, far: float) -> float:

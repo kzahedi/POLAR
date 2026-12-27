@@ -135,6 +135,17 @@ def test_it_stands_first_sets_off_and_stops_at_the_end_of_a_step():
         assert t.rhythm_of_steps() == right, "standing is right only now"
 
 
+def test_it_is_told_to_slow_down_in_narrow_curves():
+    for pull, radius, speed in ((0.7, 1.0, 0.837), (0.7, 4.0, 1.1), (0.0, 1.0, 1.1)):
+        t = on("circle", narrowest=radius, curve_pull=pull)
+        for t.steps in range(1, 400):
+            a = np.radians(t.heading[t.at])
+            t.x, t.y = t.x + t.wanted_speed / 50 * np.cos(a), t.y + t.wanted_speed / 50 * np.sin(a)
+            t.aim()
+        assert t.wanted_speed == pytest.approx(speed, abs=0.01)
+    assert settings_of(TASK, {"task": {"settings": {}}})["curve_pull"] == 0
+
+
 def test_a_policy_with_more_inputs_acts_as_before():
     rng, names = np.random.default_rng(0), ["a", "b"]
     p = Policy("gaussian", names, ["x"], layers=[(rng.normal(size=(2, 4)), rng.normal(size=4)), (rng.normal(size=(4, 1)), np.zeros(1))], critic=[(rng.normal(size=(2, 1)), np.ones(1))], mean_seen=[1, 2], spread_seen=[3, 4])
