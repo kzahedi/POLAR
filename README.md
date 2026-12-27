@@ -170,7 +170,22 @@ The second robot is a humanoid of 1.75 m and 72 kg. Its joints are moved by torq
 
 As with Svenja, a run begins by copying a calculated walk. With `pretrain_steps` 0 it begins with random numbers instead. In our run it then walked for 20 seconds without a fall after about 3 million decisions. What is natural comes from curves of walking people for the hips, knees and ankles; the rewards ask to stay near them and leave the rest to the learning.
 
-The task `humanoid_path` goes further: walk along a winding path at a wanted speed. The robot is told a wanted velocity and a wanted direction, and the window of YARS shows both on the ground, as an arrow and a ring with a tip, together with the path. After 12 million decisions from random numbers, our robot follows winding paths, a slalom and circles for the full 20 seconds. The tightest curve at full speed, 2 m at 1.1 m/s, still makes it fall.
+The task `humanoid_path` goes further: walk along a winding path at a wanted speed, from 0.7 to 1.3 m/s, which is how fast people like to walk. The robot is told a wanted velocity and a wanted direction, and the window of YARS shows both on the ground, as an arrow and a ring with a tip, together with the path. As in people, the steps get shorter and slower when it strolls, the feet point a little outwards and in a curve along the curve, and the arms swing further back than forward.
+
+```sh
+.venv/bin/polar new humanoid_path --method PPO --simulators 4 --until 12000000 --start
+```
+
+Our run had `pretrain_steps` 0, so it began with random numbers. After 12 million decisions the robot walked along winding paths, circles and a figure eight with a radius of 2 m for the full 20 seconds, with steps about as long as those of a person. It then learned more in a second run that began with this policy ("Policy to begin with" under "New run" in the window), with these settings of the task:
+
+| Setting | Second run | What it learns |
+|---|---|---|
+| `stops` | 0.2 | to stand, to set off and to stop |
+| `narrowest`, `slowest` | 1 m, 0.4 m/s | tight corners, for which it slows down, and strolling |
+
+After 8 million more decisions it did all of this without a fall in our tests, but it still kept its knees straighter than a person does. The setting `likeness` compares the legs more strictly. Going from 12.5 to 7 degrees helped a robot whose legs were already within about 4 degrees of a person's; this one, at about 7 degrees, had it in the second run too and did not get closer.
+
+Begin with `stops` 0: a new robot that has to stand first falls as soon as it shall go, and hardly learns to walk. And give costs for what looks wrong rather than rewards for what looks right, if standing still would earn the reward too: with a reward for straight feet, our robot learned to hop with its feet side by side.
 
 Any task can use these marks: call `self.show_target(vx, vy, direction)` in each step and `self.show_path(points)` at the beginning of an episode.
 
