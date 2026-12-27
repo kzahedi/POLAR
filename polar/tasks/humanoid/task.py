@@ -30,6 +30,7 @@ MOVES = (
 # Where the joints are for an action of 0, in degrees: a little bent, soles level, and it stands like that by itself. Upright, with everything stretched, half of
 # the actions of knee and elbow would press against the end of the joint, where nothing moves and nothing is learned.
 REST = {"hip pitch": -12, "knee": 22, "ankle pitch": -10, "elbow": -30}
+STAND = {"hip pitch": -5, "knee": 9, "ankle pitch": -4, "elbow": -15}  # how a person stands who waits, in degrees
 
 
 def spread(values: list) -> float:
@@ -90,6 +91,7 @@ class Humanoid(Task):
 
     def prepare_curves(self) -> None:
         self._order = {name: i for i, (name, *_) in enumerate(MOVES)}
+        self._stands = np.array([STAND.get(n.removeprefix("left ").removeprefix("right "), 0) for n, *_ in MOVES], float)
         self._like = np.array([[self._order[f"{s} {j}"] for j in ("hip pitch", "knee", "ankle pitch")] for s in SIDES])
         self._arms = np.array([[self._order[f"{s} {j}"] for s in SIDES] for j in ("shoulder pitch", "shoulder roll", "elbow")])
         t = np.arange(200) / 2
@@ -100,6 +102,10 @@ class Humanoid(Task):
     def stride(self) -> tuple[float, float, float]:
         """How a person walks now: time for one stride in s, and how large the movements of the hips and of knees and ankles are, compared with the curves."""
         return self.rhythm, 1.0, 1.0
+
+    def walks(self) -> float:
+        """1 while it shall walk, 0 while it shall stand, and between them on the way from one to the other."""
+        return 1.0
 
     def person(self, later: float = 0.0) -> np.ndarray:
         """Where a walking person would have the joints that the policy moves, in degrees. The left heel lands at the start of the round."""
@@ -112,7 +118,8 @@ class Humanoid(Task):
             swing = -0.8 * (other - 6)  # the arm swings with the leg of the other side
             out[self._order[f"{SIDES[i]} shoulder pitch"]] = swing
             out[self._order[f"{SIDES[i]} elbow"]] = -25 + 0.5 * swing  # and bends more in front of the body
-        return out
+        share = self.walks()
+        return out if share == 1 else share * out + (1 - share) * self._stands
 
     def _pull(self, places: np.ndarray) -> np.ndarray:
         """The torques that pull all joints to these places, as shares of the full torque."""
@@ -290,8 +297,10 @@ class Humanoid(Task):
 
     @reward(0.6)
     def rhythm_of_steps(self) -> float:
-        """Whether the feet stand and swing in time with the clock, one after the other. Standing on both all the time brings nothing."""
+        """Whether the feet stand and swing in time with the clock, one after the other. Standing on both all the time brings nothing, unless it shall stand."""
         p, right = self.turn(self.rhythm), 0.0
+        if self.walks() < 0.5:
+            return float(all(self.down))
         for i in (0, 1):
             right += self.down[i] == ((p + 0.5 * i) % 1 < STANDS)
         return (right / 2 - STANDS) / (1 - STANDS)

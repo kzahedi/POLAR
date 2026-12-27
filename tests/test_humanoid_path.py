@@ -14,7 +14,7 @@ REAL = pytest.mark.skipif(not os.environ.get("POLAR_TEST_YARS"), reason="starts 
 
 
 def on(path: str, seed: int = 0, **settings):
-    t = TASK({"path": path} | settings)
+    t = TASK({"path": path, "stops": 0.0} | settings)
     t.rng = np.random.default_rng(seed)
     t.x, t.y, t.yaw, t.pace, t.aside, t.way, t.steps = 0.3, -0.2, 0.0, 0.0, 0.0, None, 0
     t.aim()
@@ -112,6 +112,29 @@ def test_the_clock_follows_the_wanted_speed():
         assert turned == pytest.approx(rounds, rel=0.01)
 
 
+def test_it_stands_first_sets_off_and_stops_at_the_end_of_a_step():
+    t = TASK({"path": "straight", "stops": 1.0})
+    t.rng, t.x, t.y, t.yaw, t.pace, t.way, t.steps = np.random.default_rng(0), 0.0, 0.0, 0.0, 0.0, None, 0
+    t.phase, t.share, t.waiting = 0.06, 0.0, True
+    t.prepare_curves()
+    t.aim()
+    assert t.wanted_speed == 0 and t.person()[t._order["left knee"]] == 9
+    seen = []
+    for t.steps in range(1, 900):
+        t.run_the_clock()
+        t.aim()
+        seen.append((t.wanted_speed, t.turn(t.rhythm), t.waiting, t.walks()))
+    speed, clock, waiting, share = np.array(seen, float).T
+    assert speed.max() > 1 and np.abs(np.diff(speed)).max() < 0.05, "it speeds up and slows down gently"
+    held = waiting > 0
+    assert held[0] and not held.all() and held[200:].any(), "it stands first, walks, and stands again"
+    assert np.abs((clock[held] - 0.06 + 0.25) % 0.5 - 0.25).max() < 1e-6, "with both feet on the ground"
+    assert np.abs((np.diff(clock) + 0.5) % 1 - 0.5).max() < 0.03 and share[held][-1] < 0.3 < 0.95 < share.max()
+    t.share = 0.0
+    for t.down, right in (([True, True], 1), ([True, False], 0)):
+        assert t.rhythm_of_steps() == right, "standing is right only now"
+
+
 def test_a_policy_with_more_inputs_acts_as_before():
     rng, names = np.random.default_rng(0), ["a", "b"]
     p = Policy("gaussian", names, ["x"], layers=[(rng.normal(size=(2, 4)), rng.normal(size=4)), (rng.normal(size=(4, 1)), np.zeros(1))], critic=[(rng.normal(size=(2, 1)), np.ones(1))], mean_seen=[1, 2], spread_seen=[3, 4])
@@ -144,7 +167,7 @@ def test_the_speed_is_that_of_the_world_also_when_the_robot_has_turned():
 
 @REAL
 def test_the_real_robot_begins_on_its_path():
-    env = make_env(TASK, {"path": "eight"})
+    env = make_env(TASK, {"path": "eight", "stops": 0.0})
     try:
         env.reset(1)
         for _ in range(50):

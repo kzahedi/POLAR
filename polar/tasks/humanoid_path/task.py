@@ -9,6 +9,7 @@ from polar.task import Highlight, Video, end, measure, observation, reward
 from polar.tasks.humanoid.task import Humanoid
 
 STEP = 0.05  # m between two points of a path
+SETS_OFF = 0.06  # of a stride: both feet are on the ground, and the right one is about to swing. Half a stride later it is the left one
 NORMAL = 1.3  # m/s, how fast people like to walk; the curves of the joints are from this speed
 
 
@@ -30,14 +31,20 @@ class OnAPath(Humanoid):
         Setting("slowest", "number", 0.7, "The wanted speed changes every few seconds between this and the top speed", 0.1, 4, unit="m/s", live=False),
         Setting("hard", "number", 0.3, "Share of the episodes with the hardest that it shall learn: the narrowest curves, long ones and from the start on, nearly at top speed. Only for the path chance, where this is rare otherwise", 0, 1, live=False, before=0.0),
         Setting("suited", "number", 0.4, "How much the time for a stride follows the speed, as in people, who take shorter and slower steps when they stroll: time = rhythm * (1.3 m/s / speed) ** suited. The movements of the legs get smaller as well. 0: the same rhythm at every speed", 0, 1, live=False, before=0.0),
+        Setting("stops", "number", 0.2, "It begins standing and sets off after a moment, and with this chance it shall stop and stand for a while whenever the wanted speed changes. 0: it shall walk at once and all the time", 0, 1, live=False, before=0.0),
         Setting("look_ahead", "number", 0.7, "It is sent to the point of the path that is this far in front of it. Small values bring it back to the path sooner, but make it sway", 0.1, 5, unit="m", live=False),
     )
     mirrored = (*Humanoid.mirrored, "wanted speed sideways", "wanted turning")
+
+    share, waiting = 1.0, False  # how much it walks, and whether the clock holds still
 
     # ---- The path
 
     def begin(self) -> None:
         self.way: np.ndarray | None = None
+        self.share, self.waiting = 1.0, False
+        if self.stops > 0:
+            self.phase, self.share, self.waiting = (SETS_OFF + 0.5 * self.rng.integers(2)) % 1, 0.0, True
         self.strayed = self.speed_off = self.astray = 0.0
         super().begin()
         self.show_path(self.way[:: ceil(0.1 / STEP)])
@@ -71,6 +78,9 @@ class OnAPath(Humanoid):
         self.at = 0
         self.wanted_speed = self.next_speed = self.any_speed()
         self.change = self.rng.uniform(3, 6)
+        if self.stops > 0:
+            self.wanted_speed = self.next_speed = 0.0
+            self.change = self.rng.uniform(0.3, 1.5)
 
     def any_speed(self) -> float:
         if self.is_hard:
@@ -90,7 +100,8 @@ class OnAPath(Humanoid):
         self.front = float(self.heading[min(self.at + 4, len(self.way) - 1)])  # a little ahead, as people look into a curve
         self.off = turned_by(self.yaw, self.front)
         if self.time >= self.change:
-            self.next_speed, self.change = self.any_speed(), self.time + self.rng.uniform(3, 6)
+            stop = self.stops > 0 and self.next_speed > 0 and self.rng.random() < self.stops
+            self.next_speed, self.change = (0.0, self.time + self.rng.uniform(2, 4)) if stop else (self.any_speed(), self.time + self.rng.uniform(3, 6))
         self.wanted_speed += 0.03 * (self.next_speed - self.wanted_speed)
         self.show_target(self.wanted_speed * self.to[0], self.wanted_speed * self.to[1], self.front)
 
@@ -103,8 +114,25 @@ class OnAPath(Humanoid):
         v = max(self.wanted_speed, 0.4) / NORMAL
         return self.rhythm * v**-self.suited, 0.63 + 0.37 * v, 0.8 + 0.2 * v
 
+    def walks(self) -> float:
+        return self.share
+
+    def run_the_clock(self) -> None:
+        """It runs by itself in the rhythm of the setting. Here it gets faster or slower, or holds still while the robot stands."""
+        rate = 1 / self.stride()[0] / self.steps_per_second
+        if self.stops > 0:
+            stand, before = self.next_speed == 0 and self.wanted_speed < 0.25, self.turn(self.rhythm) - 1 / self.rhythm / self.steps_per_second
+            if not stand:
+                self.waiting = False
+            elif not self.waiting and (left := (SETS_OFF - before) % 0.5) <= rate:  # the step is finished
+                rate, self.waiting = left, True
+            elif self.waiting:
+                rate = 0.0
+            self.share += 0.08 * ((not self.waiting) - self.share)
+        self.phase = (self.phase + rate - 1 / self.rhythm / self.steps_per_second) % 1
+
     def after_step(self) -> None:
-        self.phase = (self.phase + (1 / self.stride()[0] - 1 / self.rhythm) / self.steps_per_second) % 1  # the clock runs in the rhythm of the setting. This makes it faster or slower
+        self.run_the_clock()
         super().after_step()
         if self.time > 2:
             self.strayed += abs(self.beside)
@@ -135,8 +163,8 @@ class OnAPath(Humanoid):
 
     @reward(1.5)
     def forward(self) -> float:
-        """How close the speed in the wanted direction is to the wanted one, over about half a second: 1 for the same, 0 if it is half as quick or half as quick again."""
-        return max(-1.0, 1 - 2 * abs(self.pace - self.wanted_speed) / self.wanted_speed)
+        """How close the speed in the wanted direction is to the wanted one, over about half a second: 1 for the same, 0 if it is half as quick or half as quick again. When it stands or sets off, 0 at 0.3 m/s more or less."""
+        return max(-1.0, 1 - 2 * abs(self.pace - self.wanted_speed) / (max(self.wanted_speed, 0.6) if self.stops > 0 else self.wanted_speed))
 
     @reward(0.8)
     def on_the_path(self) -> float:
