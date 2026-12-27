@@ -17,7 +17,6 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 LONGEST = 4_000_000  # bytes in one line
 Answer = Callable[[dict], None]
-HOME = Path.home() / ".polar"
 
 
 class Door(QObject):

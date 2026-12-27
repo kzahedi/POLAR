@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
@@ -517,10 +518,19 @@ class TaskEnv:
 # ---- Finding tasks ---------------------------------------------------------------------------------------------------
 
 
-def _built_in() -> dict[str, Path]:
-    """tasks/pole.py is "pole", tasks/svenja/task.py is "svenja"."""
-    found = {p.stem: p for p in HERE.glob("*.py") if not p.stem.startswith("_")}
-    return dict(sorted((found | {p.parent.name: p for p in HERE.glob("*/task.py")}).items()))
+def _built_in() -> dict[str, tuple[str, Path]]:
+    """Name, module and file. tasks/pole.py is "pole", tasks/svenja/task.py is "svenja". An installed package brings tasks of its own with the entry points "polar.tasks"."""
+    found = {}
+    for e in entry_points(group="polar.tasks"):
+        try:
+            spec = importlib.util.find_spec(e.value)
+        except (ImportError, ValueError):
+            spec = None  # a package that is broken must not hide the other tasks
+        if spec and spec.origin:
+            found[e.name] = e.value, Path(spec.origin)
+    ours = {p.stem: p for p in HERE.glob("*.py") if not p.stem.startswith("_")} | {p.parent.name: p for p in HERE.glob("*/task.py")}
+    found |= {n: (".".join(("polar.tasks", *p.relative_to(HERE).with_suffix("").parts)), p) for n, p in ours.items()}
+    return dict(sorted(found.items()))
 
 
 def settings_of(task: type[Task], config: dict) -> dict:
@@ -533,8 +543,8 @@ def load_task(path_or_name: str | Path) -> type[Task]:
     """The task of a file, or a built-in one by its name. A file is read anew each time."""
     name, built_in = str(path_or_name), _built_in()
     if name in built_in:
-        module = importlib.import_module(".".join(("polar.tasks", *built_in[name].relative_to(HERE).with_suffix("").parts)))
-        where = built_in[name]
+        module_name, where = built_in[name]
+        module = importlib.import_module(module_name)
     else:
         where = Path(name).expanduser().resolve()
         if not where.is_file():
@@ -551,7 +561,7 @@ def load_task(path_or_name: str | Path) -> type[Task]:
 
 def tasks() -> list[tuple[str, str, str]]:
     """Name, path and description of the built-in tasks."""
-    return [(n, str(p), describe(load_task(n)).text) for n, p in _built_in().items()]
+    return [(n, str(p), describe(load_task(n)).text) for n, (_, p) in _built_in().items()]
 
 
 def describe(task_class: type[Task], settings: dict | None = None) -> TaskInfo:

@@ -11,16 +11,15 @@ import socket
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, TextIO
 
-from polar import __version__, rates
+from polar import __version__, home, rates
 from polar.commands import Commands
 from polar.run.control import ask
 from polar.run.folder import Problem
 
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-WINDOW = Path.home() / ".polar" / "window.sock"
+WINDOW = home.socket()
 ONLY_WINDOW = ("show", "picture")
 WITH_NAME = ("change", "add_loss", "delete", "rename", "new_run", "start_after", "test_policy", "test_series")  # these write down who did it
 PATIENCE = 900.0  # seconds; a test of a policy may take minutes

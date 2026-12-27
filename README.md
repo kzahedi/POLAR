@@ -193,6 +193,19 @@ A run can also begin with a policy that has learned in a simpler task. If the ne
 
 Both tasks need a YARS from the evening of 26 December 2026 or later (`3fef48fa`), which has the parts of the robot and the marks on the ground.
 
+## A project of its own
+
+A project can bring its own robots and tasks and use POLAR as it is, without a change to it:
+
+- **Its tasks:** a Python package that names them in its `pyproject.toml`. Once it is installed beside POLAR, they are in the list of tasks like the built-in ones.
+
+  ```toml
+  [project.entry-points."polar.tasks"]
+  my_walk = "my_package.task"
+  ```
+
+- **Its folder:** with the environment variable `POLAR_HOME`, POLAR keeps settings, runs and videos in that folder instead of `~/.polar` and `~/POLAR`, and its window can be open beside the usual one.
+
 ## Your own task
 
 ```python

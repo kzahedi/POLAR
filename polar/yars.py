@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from polar.body import inside, number
+from polar.home import home as settings_folder
 
 PORT = re.compile(r"--> port (\d+) opened")
 SOLVER = re.compile(r"solver iterations (\d+)")  # an older YARS does not say this
@@ -66,7 +67,7 @@ def find_yars() -> Path:
     place = os.environ.get("POLAR_YARS", "")
     if not place:
         try:
-            place = json.loads((Path.home() / ".polar" / "settings.json").read_text()).get("yars", "")
+            place = json.loads((settings_folder() / "settings.json").read_text()).get("yars", "")
         except (OSError, ValueError, AttributeError):
             place = ""
     place = place or shutil.which("yars") or ""

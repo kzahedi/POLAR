@@ -19,7 +19,7 @@ from PySide6.QtCore import QAbstractListModel, QBuffer, QByteArray, QIODevice, Q
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QCheckBox, QInputDialog, QMainWindow, QMessageBox, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QWidget
 
-from polar import manage
+from polar import home, manage
 from polar.begin import candidates
 from polar.progress import seconds_left
 from polar.groups import arrange, split
@@ -27,7 +27,7 @@ from polar.rundata import Lines, RunData, runs
 from polar.window import notify, theme, words
 from polar.window.actions import Actions
 from polar.window.columns import columns
-from polar.window.door import HOME, Answer, Door
+from polar.window.door import Answer, Door
 from polar.window.new_run import NewRun, most_simulators
 from polar.window.run_menu import KEYS, RunList, RunMenu
 from polar.window.robot_check import Watch
@@ -891,7 +891,7 @@ def main(folder: str | Path | None = None) -> int:
         commands = None
     folder = Path(folder or "runs").expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    window = Window(folder, commands, HOME / "window.sock")
+    window = Window(folder, commands, home.socket())
     screen = QGuiApplication.primaryScreen().availableGeometry()
     window.resize(min(1440, screen.width() - 40), min(920, screen.height() - 40))
     window.show()

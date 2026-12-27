@@ -21,12 +21,12 @@ from typing import Any
 
 import numpy as np
 
-from polar import begin, manage, progress, rundata, tester
+from polar import begin, home, manage, progress, rundata, tester
 from polar.run import changes
 from polar.run.control import ask
 from polar.run.folder import NOT_STARTED, WORKING, Aside, Lock, Problem, append, plain, read_json, thin_out, true_status, write_json
 
-SETTINGS = Path.home() / ".polar" / "settings.json"
+SETTINGS = home.home() / "settings.json"
 NAMES = ("status", "tasks", "task", "methods", "method", "new_run", "start", "pause", "continue", "stop", "settings", "change", "add_loss", "metrics", "episodes", "policies", "policy", "test_policy", "tests", "random_starts", "log", "delete", "lend", "give_back")
 NAMES += ("about_run", "mark", "rename", "archive", "archived", "bring_back", "delete_run")  # whole runs
 NAMES += ("make_video", "video_progress", "cancel_video", "videos", "suggest_parts")
@@ -36,8 +36,8 @@ NAMES += ("plan", "start_after", "queue")
 
 
 def root_folder() -> Path:
-    """Where POLAR keeps everything it makes: "root" in ~/.polar/settings.json, else ~/POLAR."""
-    root = Path(read_json(SETTINGS).get("root") or "~/POLAR").expanduser()
+    """Where POLAR keeps everything it makes: "root" in ~/.polar/settings.json, else ~/POLAR, or POLAR_HOME if that is set."""
+    root = Path(read_json(SETTINGS).get("root") or home.root()).expanduser()
     if root.parts[:2] == ("/", "Volumes") and len(root.parts) > 2 and not Path(*root.parts[:3]).exists():
         raise Problem(f"The drive {root.parts[2]} is not connected, and POLAR keeps its runs there ({root})")
     return root
