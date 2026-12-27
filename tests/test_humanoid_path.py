@@ -47,7 +47,7 @@ def test_one_who_does_what_it_is_told_stays_on_the_path():
             t.yaw = (t.yaw - np.clip(t.off, -2, 2) + 180) % 360 - 180
             t.aim()
             far.append(abs(t.beside))
-            assert 0.69 < t.wanted_speed <= 1.1 and np.hypot(*t.to) == pytest.approx(1)
+            assert 0.69 < t.wanted_speed <= 1.3 and np.hypot(*t.to) == pytest.approx(1)
         assert max(far) < 0.15 and t.at * 0.05 > 12
 
 
@@ -136,7 +136,7 @@ def test_it_stands_first_sets_off_and_stops_at_the_end_of_a_step():
 
 
 def test_it_is_told_to_slow_down_in_narrow_curves():
-    for pull, radius, speed in ((0.7, 1.0, 0.837), (0.7, 4.0, 1.1), (0.0, 1.0, 1.1)):
+    for pull, radius, speed in ((0.7, 1.0, 0.837), (0.7, 4.0, 1.3), (0.0, 1.0, 1.3)):
         t = on("circle", narrowest=radius, curve_pull=pull)
         for t.steps in range(1, 400):
             a = np.radians(t.heading[t.at])
@@ -184,7 +184,7 @@ def test_the_real_robot_begins_on_its_path():
         for _ in range(50):
             step = env.step(np.zeros(21))
         t = env.task
-        assert not step.ended and abs(t.beside) < 0.05 and abs(t.off) < 5 and t.wanted_speed == pytest.approx(1.1)
+        assert not step.ended and abs(t.beside) < 0.05 and abs(t.off) < 5 and t.wanted_speed == pytest.approx(1.3)
         assert np.isfinite(step.observation).all() and np.isfinite(step.rewards).all()
     finally:
         env.close()

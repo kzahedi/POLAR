@@ -50,15 +50,15 @@ class Humanoid(Task):
     solver_iterations = 50  # half of its file, to learn faster. Tests and videos use all
     settings = (
         Setting("seconds", "number", 20, "Longest time of an episode", 3, 120, unit="s", live=False),
-        Setting("rhythm", "number", 1.15, "Time for one stride, that is two steps. The clock it sees, the starting gait and the reward for the rhythm follow it. People take 1 to 1.2 s", 0.5, 4, unit="s", live=False),
-        Setting("top_speed", "number", 1.1, "Up to this speed the reward for walking forward rises. People like to walk at 1.3 m/s", 0.1, 4, unit="m/s", live=False),
+        Setting("rhythm", "number", 1.1, "Time for one stride, that is two steps, at 1.3 m/s. The clock it sees, the starting gait and the reward for the rhythm follow it. People take 1 to 1.2 s", 0.5, 4, unit="s", live=False),
+        Setting("top_speed", "number", 1.3, "Up to this speed the reward for walking forward rises. People like to walk at 1.3 m/s", 0.1, 4, unit="m/s", live=False),
         Setting("stiffness", "number", 5.0, "How hard a joint is pulled to where the policy wants it: at 5 it uses its full torque from 1/5 rad, that is 11 degrees, on. Small values let it give way like a leg that is not tense", 0.5, 10, unit="1/rad", live=False),
         Setting("smoothing", "number", 0.03, "The wanted places follow the policy within about this time, so that quick random changes, which learning needs, do not make the robot tremble", 0, 0.5, unit="s", live=False),
         Setting("start_noise", "number", 2.0, "How different the starts are: a random change of all joints before it sets off", 0, 20, unit="degrees", live=False),
         Setting("bent", "number", 1.0, "How much hips, knees, ankles and elbows are bent if the policy commands nothing. 0: all stretched, then knees and elbows easily stay at the end of their range", 0, 2, live=False, before=0.0),
         Setting("hip_turn", "number", 35.0, "How far the policy can turn a leg inwards or outwards. A robot that walks through curves needs more than 15", 5, 60, unit="degrees", live=False, before=15.0),
         Setting("toes_out", "number", 6.0, "How far the feet shall point outwards. In a walking person 5 to 10", -30, 30, unit="degrees", live=False, before=0.0),
-        Setting("likeness", "number", 7.0, "How strictly the legs are compared with those of a person: the reward falls to 0.4 if hips, knees and ankles are this many degrees off on average. A robot that begins from random numbers learns more easily with 12.5", 2, 40, unit="degrees", live=False, before=12.5),
+        Setting("likeness", "number", 12.5, "How strictly the legs are compared with those of a person: the reward falls to 0.4 if hips, knees and ankles are this many degrees off on average. 12.5 is good to begin with; a robot that walks already gets closer to a person with 7", 2, 40, unit="degrees", live=False),
         Setting("arms_back", "number", 7.0, "How much further the upper arms swing back than forward: the middle of the swing is this far behind the body. In a walking person about 7", -30, 30, unit="degrees", live=False, before=0.0),
     )
     observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
