@@ -75,11 +75,13 @@ def feet(t, yaws, places):
 
 def test_feet_shall_point_forwards_and_be_under_the_body():
     t = feet(TASK(), (0, 0), ((0.2, 0.07), (-0.2, -0.07)))
-    assert t.outwards == (0, 0) and t.apart == pytest.approx(0.14) and t.feet_point_forwards() == t.feet_under_the_body() == 1
+    assert t.outwards == (0, 0) and t.apart == pytest.approx(0.14) and t.feet_turned_away() == t.feet_apart() == 0
     feet(t, (-20, 20), ((0.2, 0.17), (-0.2, -0.17)))  # as humanoid-path-6 walked
-    assert t.outwards == (-20, -20) and t.feet_point_forwards() < 0.2 and t.feet_under_the_body() < 0.2
+    assert t.outwards == (-20, -20) and t.feet_turned_away() == pytest.approx(2 / 3) and t.feet_apart() == pytest.approx(0.7)
     assert feet(t, (10, -10), ((0, 0.1), (0, -0.1))).outwards == (10, 10)
-    assert feet(t, (0, 0), ((0.2, -0.05), (-0.2, 0.05))).apart < 0 and t.feet_under_the_body() < 0.2, "crossed"
+    assert feet(t, (0, 0), ((0.2, -0.05), (-0.2, 0.05))).apart < 0 and t.feet_apart() == 1, "crossed"
+    for t.down, jumps in (([False, False], 1), ([True, False], 0), ([True, True], 0)):
+        assert t.jumping() == jumps
 
 
 def test_rest_keeps_the_soles_level_and_older_runs_stay_stretched():

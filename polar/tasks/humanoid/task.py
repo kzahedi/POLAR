@@ -290,16 +290,6 @@ class Humanoid(Task):
             right += self.down[i] == ((p + 0.5 * i) % 1 < STANDS)
         return (right / 2 - STANDS) / (1 - STANDS)
 
-    @reward(0.8)
-    def feet_point_forwards(self) -> float:
-        """How well both feet point along the way, in a curve along the way at the place of the foot: 1 for exactly, 0.6 at 10 degrees, 0.2 at 20. Without it, a robot whose legs can turn walks with its toes inwards."""
-        return sum(exp(-((o / 15) ** 2)) for o in self.outwards) / 2
-
-    @reward(0.5)
-    def feet_under_the_body(self) -> float:
-        """Whether the feet are 10 to 20 cm apart sideways, from middle to middle: 1 within, 0.4 at 10 cm more or less. Without it, the robot walks with its legs apart."""
-        return exp(-((max(0.0, abs(self.apart - 0.15) - 0.05) / 0.1) ** 2))
-
     @reward(0.5)
     def upright(self) -> float:
         """Body level and at its usual height."""
@@ -309,6 +299,21 @@ class Humanoid(Task):
     def sliding_feet(self) -> float:
         """How fast standing feet slide: 1 at half a metre per second."""
         return min(1.0, sum(v for v, d in zip(self.slide.tolist(), self.down) if d) / 0.5)
+
+    @reward(-1.0)
+    def feet_turned_away(self) -> float:
+        """How far the feet point away from the way, in a curve from the way at the place of the foot: 1 at 30 degrees. Without it, a robot whose legs can turn walks with its toes inwards. A cost, because a reward for straight feet is also paid for standing still, and then the robot hops with its feet side by side."""
+        return sum(min(1.0, abs(o) / 30) for o in self.outwards) / 2
+
+    @reward(-0.6)
+    def feet_apart(self) -> float:
+        """How much more than 20 cm the feet are apart sideways, or less than 10, from middle to middle: 1 at 20 cm too much."""
+        return min(1.0, max(0.0, abs(self.apart - 0.15) - 0.05) / 0.2)
+
+    @reward(-1.0)
+    def jumping(self) -> float:
+        """1 while no foot is on the ground. A walking person always has one there."""
+        return float(not any(self.down))
 
     @reward(-0.5)
     def off_course(self) -> float:
