@@ -9,6 +9,7 @@ from polar.task import Highlight, Video, end, measure, observation, reward
 from polar.tasks.humanoid.task import Humanoid
 
 STEP = 0.05  # m between two points of a path
+NORMAL = 1.3  # m/s, how fast people like to walk; the curves of the joints are from this speed
 
 
 def turned_by(a: float, b: float) -> float:
@@ -28,6 +29,7 @@ class OnAPath(Humanoid):
         Setting("narrowest", "number", 2.0, "Radius of the narrowest curves. People slow down below about 1.5 m", 0.5, 20, unit="m", live=False),
         Setting("slowest", "number", 0.7, "The wanted speed changes every few seconds between this and the top speed", 0.1, 4, unit="m/s", live=False),
         Setting("hard", "number", 0.3, "Share of the episodes with the hardest that it shall learn: the narrowest curves, long ones and from the start on, nearly at top speed. Only for the path chance, where this is rare otherwise", 0, 1, live=False, before=0.0),
+        Setting("suited", "number", 0.4, "How much the time for a stride follows the speed, as in people, who take shorter and slower steps when they stroll: time = rhythm * (1.3 m/s / speed) ** suited. The movements of the legs get smaller as well. 0: the same rhythm at every speed", 0, 1, live=False, before=0.0),
         Setting("look_ahead", "number", 0.7, "It is sent to the point of the path that is this far in front of it. Small values bring it back to the path sooner, but make it sway", 0.1, 5, unit="m", live=False),
     )
     mirrored = (*Humanoid.mirrored, "wanted speed sideways", "wanted turning")
@@ -95,7 +97,14 @@ class OnAPath(Humanoid):
     def way_ahead(self, far: float) -> float:
         return float(self.heading[min(max(self.at + round(far / STEP), 0), len(self.heading) - 1)])
 
+    def stride(self) -> tuple[float, float, float]:
+        if not self.suited or self.way is None:
+            return super().stride()
+        v = max(self.wanted_speed, 0.4) / NORMAL
+        return self.rhythm * v**-self.suited, 0.63 + 0.37 * v, 0.8 + 0.2 * v
+
     def after_step(self) -> None:
+        self.phase = (self.phase + (1 / self.stride()[0] - 1 / self.rhythm) / self.steps_per_second) % 1  # the clock runs in the rhythm of the setting. This makes it faster or slower
         super().after_step()
         if self.time > 2:
             self.strayed += abs(self.beside)

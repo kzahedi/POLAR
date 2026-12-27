@@ -74,7 +74,7 @@ def feet(t, yaws, places):
 
 
 def test_feet_shall_point_forwards_and_be_under_the_body():
-    t = feet(TASK(), (0, 0), ((0.2, 0.07), (-0.2, -0.07)))
+    t = feet(TASK({"toes_out": 0.0}), (0, 0), ((0.2, 0.07), (-0.2, -0.07)))
     assert t.outwards == (0, 0) and t.apart == pytest.approx(0.14) and t.feet_turned_away() == t.feet_apart() == 0
     feet(t, (-20, 20), ((0.2, 0.17), (-0.2, -0.17)))  # as humanoid-path-6 walked
     assert t.outwards == (-20, -20) and t.feet_turned_away() == pytest.approx(2 / 3) and t.feet_apart() == pytest.approx(0.7)

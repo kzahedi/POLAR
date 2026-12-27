@@ -86,6 +86,32 @@ def test_hard_episodes_are_narrow_and_fast_and_older_runs_have_none():
     assert 30 < sum(on("chance", s).is_hard for s in range(200)) < 90
 
 
+def test_steps_suit_the_speed_as_in_people():
+    t = on("straight", suited=0.4, rhythm=1.1)
+    t.prepare_curves()
+    lengths = []
+    for t.wanted_speed in (0.7, 1.3):
+        lengths.append(t.wanted_speed * t.stride()[0] / 2)
+    assert lengths == pytest.approx([0.49, 0.715], abs=0.01) and t.stride() == pytest.approx((1.1, 1, 1))
+    t.wanted_speed, swings = 0.7, []
+    for size in (0.4, 0.0):
+        t.suited = size
+        swings.append(np.ptp([[(setattr(t, "phase", p), t.person()[t._order["left hip pitch"]])[1]] for p in np.arange(0, 1, 0.01)]))
+    assert swings[0] < 0.85 * swings[1]
+    assert (old := settings_of(TASK, {"task": {"settings": {}}}))["suited"] == 0 == old["toes_out"]
+
+
+def test_the_clock_follows_the_wanted_speed():
+    for suited, rounds in ((0.0, 10 / 1.1), (0.4, 10 / 1.41)):
+        t = on("straight", suited=suited, rhythm=1.1)
+        t.wanted_speed, t.phase, turned, last = 0.7, 0.0, 0.0, 0.0
+        for t.steps in range(1, 501):
+            t.phase = (t.phase + (1 / t.stride()[0] - 1 / t.rhythm) / t.steps_per_second) % 1
+            now = t.turn(t.rhythm)
+            turned, last = turned + (now - last) % 1, now
+        assert turned == pytest.approx(rounds, rel=0.01)
+
+
 def test_a_policy_with_more_inputs_acts_as_before():
     rng, names = np.random.default_rng(0), ["a", "b"]
     p = Policy("gaussian", names, ["x"], layers=[(rng.normal(size=(2, 4)), rng.normal(size=4)), (rng.normal(size=(4, 1)), np.zeros(1))], critic=[(rng.normal(size=(2, 1)), np.ones(1))], mean_seen=[1, 2], spread_seen=[3, 4])

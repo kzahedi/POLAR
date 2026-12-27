@@ -55,6 +55,7 @@ class Humanoid(Task):
         Setting("start_noise", "number", 2.0, "How different the starts are: a random change of all joints before it sets off", 0, 20, unit="degrees", live=False),
         Setting("bent", "number", 1.0, "How much hips, knees, ankles and elbows are bent if the policy commands nothing. 0: all stretched, then knees and elbows easily stay at the end of their range", 0, 2, live=False, before=0.0),
         Setting("hip_turn", "number", 35.0, "How far the policy can turn a leg inwards or outwards. A robot that walks through curves needs more than 15", 5, 60, unit="degrees", live=False, before=15.0),
+        Setting("toes_out", "number", 6.0, "How far the feet shall point outwards. In a walking person 5 to 10", -30, 30, unit="degrees", live=False, before=0.0),
     )
     observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
                Rate("sensor waist *", 200), *(Rate(f"sensor {s} {j}*", 400) for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")), "contact *", Clock("rhythm"))
@@ -96,13 +97,18 @@ class Humanoid(Task):
 
     # ---- The body and its motors
 
+    def stride(self) -> tuple[float, float, float]:
+        """How a person walks now: time for one stride in s, and how large the movements of the hips and of knees and ankles are, compared with the curves."""
+        return self.rhythm, 1.0, 1.0
+
     def person(self, later: float = 0.0) -> np.ndarray:
         """Where a walking person would have the joints that the policy moves, in degrees. The left heel lands at the start of the round."""
         out, p = np.zeros(len(MOVES)), self.turn(self.rhythm) + later / self.rhythm
+        _, wide, bent = self.stride()
         for i, legs in enumerate(self._like):
-            hip, knee, ankle = self._person[round((p + 0.5 * i) % 1 * 200) % 200]
+            hip, knee, ankle = self._person[round((p + 0.5 * i) % 1 * 200) % 200] * (wide, bent, bent)
             out[legs] = -hip, knee, -ankle  # a pitch grows when the front goes down
-            other = self._person[round((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0]
+            other = self._person[round((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0] * wide
             swing = -0.8 * (other - 6)  # the arm swings with the leg of the other side
             out[self._order[f"{SIDES[i]} shoulder pitch"]] = swing
             out[self._order[f"{SIDES[i]} elbow"]] = -25 + 0.5 * swing  # and bends more in front of the body
@@ -302,8 +308,8 @@ class Humanoid(Task):
 
     @reward(-1.0)
     def feet_turned_away(self) -> float:
-        """How far the feet point away from the way, in a curve from the way at the place of the foot: 1 at 30 degrees. Without it, a robot whose legs can turn walks with its toes inwards. A cost, because a reward for straight feet is also paid for standing still, and then the robot hops with its feet side by side."""
-        return sum(min(1.0, abs(o) / 30) for o in self.outwards) / 2
+        """How far the feet point away from the way, or from a little outwards (toes_out), in a curve from the way at the place of the foot: 1 at 30 degrees. Without it, a robot whose legs can turn walks with its toes inwards. A cost, because a reward for straight feet is also paid for standing still, and then the robot hops with its feet side by side."""
+        return sum(min(1.0, abs(o - self.toes_out) / 30) for o in self.outwards) / 2
 
     @reward(-0.6)
     def feet_apart(self) -> float:
