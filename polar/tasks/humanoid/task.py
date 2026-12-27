@@ -57,6 +57,7 @@ class Humanoid(Task):
         Setting("bent", "number", 1.0, "How much hips, knees, ankles and elbows are bent if the policy commands nothing. 0: all stretched, then knees and elbows easily stay at the end of their range", 0, 2, live=False, before=0.0),
         Setting("hip_turn", "number", 35.0, "How far the policy can turn a leg inwards or outwards. A robot that walks through curves needs more than 15", 5, 60, unit="degrees", live=False, before=15.0),
         Setting("toes_out", "number", 6.0, "How far the feet shall point outwards. In a walking person 5 to 10", -30, 30, unit="degrees", live=False, before=0.0),
+        Setting("arms_back", "number", 7.0, "How much further the upper arms swing back than forward: the middle of the swing is this far behind the body. In a walking person about 7", -30, 30, unit="degrees", live=False, before=0.0),
     )
     observe = ("sensor waist *", *(f"sensor {s} {j}*" for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")),
                Rate("sensor waist *", 200), *(Rate(f"sensor {s} {j}*", 400) for s in SIDES for j in ("hip", "knee", "ankle", "shoulder", "elbow")), "contact *", Clock("rhythm"))
@@ -116,7 +117,7 @@ class Humanoid(Task):
             out[legs] = -hip, knee, -ankle  # a pitch grows when the front goes down
             other = self._person[round((p + 0.5 * i + 0.5) % 1 * 200) % 200, 0] * wide
             swing = -0.8 * (other - 6)  # the arm swings with the leg of the other side
-            out[self._order[f"{SIDES[i]} shoulder pitch"]] = swing
+            out[self._order[f"{SIDES[i]} shoulder pitch"]] = swing + self.arms_back
             out[self._order[f"{SIDES[i]} elbow"]] = -25 + 0.5 * swing  # and bends more in front of the body
         share = self.walks()
         return out if share == 1 else share * out + (1 - share) * self._stands
@@ -344,6 +345,11 @@ class Humanoid(Task):
     def swaying_upper_body(self) -> float:
         """How far the chest leans to the side, or forward and back: 1 at 12 degrees to the side. In a walking person it stays within about 3."""
         return min(1.0, abs(self.lean) / 12 + abs(self.bow - 2) / 40)
+
+    @reward(-0.6)
+    def twisting_waist(self) -> float:
+        """How far the chest is turned against the pelvis beyond 8 degrees, which a walking person reaches: 1 at 23 degrees."""
+        return min(1.0, max(0.0, abs(float(self.angles[self._moved[self._order["waist yaw"]]])) - 8) / 15)
 
     @reward(-1.0)
     def effort(self) -> float:

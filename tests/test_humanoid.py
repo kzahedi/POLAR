@@ -40,6 +40,21 @@ def test_the_curves_of_a_person():
         assert all(a[n] == pytest.approx(b[n.replace("left", "right")]) for n in a if n.startswith("left"))
 
 
+def test_the_arms_swing_further_back_than_forward():
+    swing = [person(turn)["left shoulder pitch"] for turn in np.arange(0, 1, 0.01)]  # a pitch grows to the back
+    assert max(swing) > 20 and -13 < min(swing) < -5
+    assert settings_of(TASK, {"task": {"settings": {}}})["arms_back"] == 0
+
+
+def test_a_twist_of_the_waist_costs_only_beyond_that_of_a_person():
+    t = TASK()
+    t.prepare_curves()
+    t._moved, t.angles = np.arange(21), np.zeros(21)
+    for turned, cost in ((0, 0), (-8, 0), (15.5, 0.5), (-15.5, 0.5), (40, 1)):
+        t.angles[t._order["waist yaw"]] = turned
+        assert t.twisting_waist() == pytest.approx(cost)
+
+
 def test_standing_on_both_feet_brings_nothing_for_the_rhythm():
     t, got = TASK(), []
     t.down = [True, True]
