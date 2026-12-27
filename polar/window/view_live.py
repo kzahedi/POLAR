@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import csv
-from math import cos, radians, sin
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
+from polar import drawn
 from polar.rundata import RunData
 
 from . import theme
@@ -92,50 +92,21 @@ class PoleView(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumHeight(120)
-        self.place = self.angle = self.push = 0.0
-        self.track = 2.4
+        self.now = {"place": 0.0, "angle": 0.0, "track": 2.4, "push": 0.0}
 
     @staticmethod
     def fits(run: RunData) -> bool:
-        names = [o["name"] for o in run.task.get("observations", [])]
-        return not run.task.get("uses_yars") and any("angle" in n for n in names) and any("cart" in n for n in names)
+        return drawn.is_pole(run.task)
 
     def show_step(self, run: RunData, observation: np.ndarray, action) -> None:
-        for v, c in zip(observation, run.task["observations"]):
-            real = c["low"] + (float(v) + 1) / 2 * (c["high"] - c["low"])
-            if "angle" in c["name"]:
-                self.angle = real
-            elif "cart" in c["name"] and "speed" not in c["name"]:
-                self.place, self.track = real, c["high"]
-        if run.task.get("discrete"):
-            self.push = 1.0 if "right" in run.task["actions"][int(action)]["name"] else -1.0
-        else:
-            self.push = float(np.clip(np.ravel(action)[0], -1, 1))
+        self.now = drawn.pole_now(run.task, observation, action)
         self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        ground, long = h - 30, min(h - 62, w * 0.3)
-        to_x = lambda v: w / 2 + v / self.track * (w / 2 - 50)
-        p.setPen(QPen(QColor(theme.LINE), 2))
-        p.drawLine(QPointF(to_x(-self.track), ground), QPointF(to_x(self.track), ground))
-        for v in (-self.track, 0, self.track):
-            p.drawLine(QPointF(to_x(v), ground - 4), QPointF(to_x(v), ground + 4))
-        x = to_x(self.place)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.MUTED))
-        p.drawRoundedRect(QRectF(x - 26, ground - 20, 52, 16), 3, 3)
-        p.setPen(QPen(QColor(theme.ACCENT), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        a = radians(self.angle)
-        p.drawLine(QPointF(x, ground - 20), QPointF(x + long * sin(a), ground - 20 - long * cos(a)))
-        p.setPen(QPen(QColor(theme.WARN), 2.5))
-        side = 1 if self.push > 0 else -1
-        start, end = x + side * 30, x + side * (32 + 22 * abs(self.push))
-        p.drawLine(QPointF(start, ground - 12), QPointF(end, ground - 12))
-        for up in (-4, 4):
-            p.drawLine(QPointF(end, ground - 12), QPointF(end - side * 5, ground - 12 + up))
+        drawn.pole(p, w, h, **self.now)
         p.setFont(font(self, theme.SMALL))
         p.setPen(QColor(theme.MUTED))
-        p.drawText(QRectF(0, h - 20, w, 16), Qt.AlignmentFlag.AlignCenter, f"{number(self.angle)}°   {number(self.place)} m")
+        p.drawText(QRectF(0, h - 20, w, 16), Qt.AlignmentFlag.AlignCenter, f"{number(self.now['angle'])}°   {number(self.now['place'])} m")

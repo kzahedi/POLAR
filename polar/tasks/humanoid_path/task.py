@@ -5,7 +5,7 @@ from math import atan2, ceil, cos, degrees, exp, hypot, pi, radians, sin
 import numpy as np
 
 from polar.api import Setting
-from polar.task import end, measure, observation, reward
+from polar.task import Highlight, Video, end, measure, observation, reward
 from polar.tasks.humanoid.task import Humanoid
 
 STEP = 0.05  # m between two points of a path
@@ -20,6 +20,7 @@ class OnAPath(Humanoid):
     """A humanoid robot follows a path. In each moment it is told a wanted velocity and a wanted direction of its front; YARS shows them as an arrow and a ring on the ground."""
 
     name = "humanoid path"
+    video = Video("to follow a path", Humanoid.video.feet, (Highlight("Speed", "speed along the path", "{:.1f} m/s", seconds=5), Highlight("Distance from the path", "beside the path", "{:.0f} cm", 100, seconds=5)))
     camera = (4.4, 2.5, 2.6), (0, 0, 0.4)  # further away than for walking, so that the whole arrow is seen, wherever it points
     settings = (
         *Humanoid.settings,

@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from polar.api import Setting
-from polar.task import Clock, Command, Rate, Task, end, measure, observation, reward
+from polar.task import Clock, Command, Foot, Highlight, Rate, Task, Video, end, measure, observation, reward
 from polar.tasks.svenja.gait import FEET, TRIPODS, Gait
 
 PAIRS = ("front", "centre", "rear")
@@ -27,6 +27,11 @@ class Svenja(Task):
 
     name = "Svenja walks"
     robot = "svenja.json"
+    video = Video("to walk", tuple(Foot(f"{shown} {side}", f"contact binary {pair} {side} tarsus", "three legs that stand together" if (pair == "centre") == (side == "right") else "the other three")
+                                   for side in ("left", "right") for pair, shown in (("front", "front"), ("centre", "middle"), ("rear", "hind"))),
+                  (Highlight("Slipping", "standing feet slide", "{:.0f} cm per metre", 100, needs=("Step length", 0.1)),  # who falls over on the spot has not slid along a way
+                   Highlight("Step length", "length of a step", "{:.1f} m", seconds=10)),  # a short clip has too few whole steps
+                  {"side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((6.4, 5.2, 2.6), (0.0, 0.0, 0.8))})
     discount = 0.99
     solver_iterations = 125  # half of her file: 1.7 times as many steps per second, and she walks nearly the same. From 60 on she slides more, at 30 she falls
     settings = (

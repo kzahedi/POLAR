@@ -3,7 +3,7 @@
 from math import cos, radians, sin
 
 from polar.api import Channel, Setting
-from polar.task import Task, action, end, measure, observation, reward, state
+from polar.task import Task, Video, action, end, measure, observation, reward, state
 
 GRAVITY, CART, POLE, HALF = 9.81, 1.0, 0.1, 0.5  # m/s², kg, kg, half the length of the pole in m
 FORCE = 10.0  # N
@@ -15,6 +15,7 @@ class Pole(Task):
     """A pole stands on a cart. The agent pushes the cart so that the pole does not fall and the cart stays on its track."""
 
     name = "Pole on a cart"
+    video = Video("to balance the pole")
     seconds = 10
     steps_per_second = 1 / STEP
     settings = (

@@ -115,7 +115,7 @@ def film(run, which, seconds, fps, folder, view="front", told=None, tell=None, *
     image.fill(0)
     image.save(str(picture))
     n, rng = int((HERE / "pictures").read_text()), np.random.default_rng(1)
-    return video.Part(run.name, 1, [picture] * n, [rng.normal(size=(9, k)) for k in (4, 3)], [rng.normal(size=(4, 3))], ["a", "b", "c"], np.zeros((9, 6), bool), np.zeros(n, int), 0.02, {}, "",
+    return video.Part(run.name, 1, [picture] * n, [rng.normal(size=(9, k)) for k in (4, 3)], [rng.normal(size=(4, 3))], ["a", "b", "c"], video.Rows("On the ground", ("left", "right"), np.zeros((9, 2), bool)), np.zeros(n, int), 0.02, [], "",
                       np.arange(1, 4), np.arange(3.0), 0.1, False, view=view)
 
 video.film = film
@@ -275,9 +275,9 @@ def test_what_would_go_wrong_is_said_at_once(made, monkeypatch):
         made.make_video("walk", ["0"])
     task = made.folder / "walk" / "task.json"
     task.write_text(task.read_text().replace('"uses_yars": true', '"uses_yars": false'))
-    with pytest.raises(Problem, match="Only robots in YARS"):
-        made.make_video("walk", ["0"])
     assert left_over(made) == ["old.mp4"]
+    made.make_video("walk", ["0"], seconds=3)  # such a task is drawn and needs no YARS
+    assert over(made)["state"] == "finished"
 
 
 def test_the_length_of_a_video_is_read_from_its_head(tmp_path):

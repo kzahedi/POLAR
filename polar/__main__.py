@@ -51,7 +51,7 @@ def main(arguments: list[str] | None = None) -> int:
     mark.add_argument("run", help="exact name of the run")
     mark.add_argument("--note", help='what you want to remember about it; "" takes the note away')
     mark.add_argument("--star", action=argparse.BooleanOptionalAction, help="starred runs come first in the window")
-    video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run in YARS, with its steps, its network and the learning curve. Needs ffmpeg.")
+    video = commands.add_parser("video", help="film how a robot learned", description="Films saved policies of a run, with its steps, its network and the learning curve. Needs ffmpeg.")
     video.add_argument("run", help='name of the run, or of several that go on from each other: "svenja-final" for svenja-final-1, svenja-final-2 and so on. Updates are then counted from the first one')
     video.add_argument("policies", nargs="*", help='numbers of updates, "best" or "newest"; from another run, with a caption and a sentence in the picture: "svenja-3:0=Her first steps=Her feet still slide". For several runs none are needed: then it shows the beginning and what each run has brought')
     video.add_argument("--out", default="", help="the file (in the folder videos of POLAR)")

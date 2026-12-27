@@ -176,13 +176,17 @@ class VideoPanel(QWidget):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
         small = row(*self.views[1:], gap=8)
-        lines = (("Title", self.words), ("File name", self.name), ("Views", row(self.kind, None)), ("Large picture", self.views[0]), ("Small pictures", small), ("Turns of the camera", around := row(self.turns, around_robot := text("round the robot in each part", "small"), None)),
-                 ("Seconds for each part", row(self.seconds, text("of walking", "small"), None)), ("Slow motion", row(self.slow, text("times slower", "small"), None)), ("Pictures per second", row(self.fps, None)))
+        lines = (("Title", self.words), ("File name", self.name), ("Views", kinds := row(self.kind, None)), ("Large picture", self.views[0]), ("Small pictures", small), ("Turns of the camera", around := row(self.turns, around_robot := text("round the robot in each part", "small"), None)),
+                 ("Seconds for each part", row(self.seconds, text("at the usual speed", "small"), None)), ("Slow motion", row(self.slow, text("times slower", "small"), None)), ("Pictures per second", row(self.fps, None)))
         for i, (label, what) in enumerate(lines):
             head = text(label, "muted")
             form.addWidget(head, i, 0)
             if what is small:
                 self.small = head
+            if what is kinds:
+                self.kinds = head
+            if what is self.views[0]:
+                self.large = head
             if what is around:
                 self.around = (head, self.turns, around_robot)
             form.addWidget(what, i, 1) if isinstance(what, QWidget) else form.addLayout(what, i, 1)
@@ -250,12 +254,12 @@ class VideoPanel(QWidget):
         if run is not self.run:
             self._forget_undo()
         self.run = run
-        about = (run.task.get("uses_yars", True) if run.task else None) if run else None
-        self.choices.setVisible(bool(about))
-        self.ready.setVisible(bool(about) and not self._busy())
-        self.line.setVisible(bool(about) or self._busy())
+        about = bool(run and run.task)
+        self.choices.setVisible(about)
+        self.ready.setVisible(about and not self._busy())
+        self.line.setVisible(about or self._busy())
         self.cannot.setVisible(not about)
-        self.cannot.setText("Choose a run on the left." if not run else "Only robots in YARS can be filmed. This task calculates its robot itself, so there is no picture of it.")
+        self.cannot.setText("Choose a run on the left." if not run else "This run has not written down its task yet.")
         self._read_videos()
         if not about:
             return
@@ -296,7 +300,7 @@ class VideoPanel(QWidget):
         run = self.run
 
         def read() -> list[str]:
-            found = [p for p in runs(self.folder) if (p / "task.json").exists() and '"uses_yars": false' not in (p / "task.json").read_text()]
+            found = [p for p in runs(self.folder) if (p / "task.json").exists()]
             stories = [name + Together.ENDING for name, members in groups(found).items() if lessons(members)]
             return stories + [p.name for p in found]
 
@@ -516,11 +520,14 @@ class VideoPanel(QWidget):
 
     def _changed(self) -> None:
         """Checks the fields, and says what comes out."""
-        three = self.kind.value == "3"
+        yars = self._in_yars()  # everything else is drawn, and there is only one view of it
+        three = yars and self.kind.value == "3"
+        for part in (self.kinds, self.kind, self.large, self.views[0]):
+            part.setVisible(yars)
         for part in (self.small, *self.views[1:]):
             part.setVisible(three)
         for part in self.around:
-            part.setVisible("low" in self._views())
+            part.setVisible(yars and "low" in self._views())
         wrong = ""
         for field, says in ((self.seconds, "Seconds for each part"), (self.slow, "Slow motion"), (self.fps, "Pictures per second")):
             problem = field.read()[1]
@@ -531,7 +538,7 @@ class VideoPanel(QWidget):
             wrong = "A video needs at least one part."
         if not wrong:
             each = self.seconds.read()[0] * self.slow.read()[0]
-            self.summary.setText(f"{n} part{'s' if n > 1 else ''}, at most {length(n * each)} long. While it is made, YARS opens its window for each view. Closing POLAR ends the work.")
+            self.summary.setText(f"{n} part{'s' if n > 1 else ''}, at most {length(n * each)} long. {'While it is made, YARS opens its window for each view. ' if yars else ''}Closing POLAR ends the work.")
         else:
             self.summary.setText(wrong)
         self.make.setEnabled(not wrong and not self.beginning)
@@ -541,10 +548,18 @@ class VideoPanel(QWidget):
             self.name.setPlaceholderText(usual_name(self.run.name, [(p["run"].name, p["policy"]) for p in self.parts]) if n else "")
 
     def _title(self) -> str:
-        return f"{self.source.group if isinstance(self.source, Together) else self.run.name} learns to walk"
+        from polar.video import usual_title
+
+        return usual_title(self.source.group if isinstance(self.source, Together) else self.run.name, self.run.config["task"]["file"])
+
+    def _in_yars(self) -> bool:
+        from polar.video import in_yars
+
+        folders = {p["run"] for p in self.parts} or ({self.run.folder} if self.run else set())
+        return any(self.known[f].task.get("uses_yars", True) if f in self.known else in_yars(f) for f in folders)
 
     def _views(self) -> list[str]:
-        return [VIEWS[b.currentText()] for b in self.views[: 3 if self.kind.value == "3" else 1]]
+        return [VIEWS[b.currentText()] for b in self.views[: 3 if self.kind.value == "3" and self._in_yars() else 1]]
 
     def _given(self, parts: list[dict]) -> dict[str, Any]:
         value = lambda field, usual: usual if (v := field.read()[0]) is None else v

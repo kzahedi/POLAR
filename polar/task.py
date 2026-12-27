@@ -8,7 +8,7 @@ import importlib.util
 import inspect
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -61,6 +61,37 @@ class Action:
 
     name: str
     value: Any
+
+
+@dataclass(frozen=True)
+class Foot:
+    """For videos: a sensor that says whether this foot stands. Feet of the same group get the same colour, and the group is explained above them."""
+
+    name: str
+    sensor: str
+    group: str = ""
+
+
+@dataclass(frozen=True)
+class Highlight:
+    """For videos: a measure in large figures. form: how `times` its value is written. Left out in a walk shorter than `seconds`, or if the measure in `needs` is not above that number."""
+
+    measure: str
+    text: str
+    form: str = "{:.2g}"
+    times: float = 1
+    seconds: float = 0
+    needs: tuple[str, float] | None = None
+
+
+@dataclass(frozen=True)
+class Video:
+    """What a video of this task shows. What is not given is worked out from the robot, so a video also works without any of it."""
+
+    learns: str = ""  # for the title, such as "to walk"
+    feet: tuple[Foot, ...] = ()  # empty: everything that reports a contact, or else what the policy does
+    highlights: tuple[Highlight, ...] = ()  # at most two. Empty: the first measures, those with a goal before the others
+    views: dict[str, tuple] = field(default_factory=dict)  # other places for the cameras "side", "top" and "low", like `camera` of the task. What is missing is worked out from `camera` and `ahead`
 
 
 def state(name: str, *borders: float, labels: tuple[str, ...] = ()) -> State:
@@ -127,6 +158,7 @@ class Task:
     solver_iterations: int = 0  # with a robot, while it learns: how often the solver goes over all joints and contacts within one physics step. Fewer are quicker but less exact; 0: as the robot file says
     camera: tuple | None = None  # with a robot: where the camera of the window stands and what it looks at, both (x, y, z) in m from the robot. None: as the robot file says
     ahead: tuple[float, float] = (0.0, 1.0)  # with a robot: x and y of the direction in which it shall go. For tests on a slope
+    video: Video = Video()  # what a video shows next to the robot. Everything in it can be left out
     mirrored: tuple[str, ...] | None = None  # observations and commands that change their sign when left and right are swapped, if the robot is its own mirror image
 
     rng: np.random.Generator

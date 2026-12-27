@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from polar.run.folder import Problem
-from polar.video import HEIGHT, LEGS, WIDTH, Drawing, Part, make, write
+from polar.video import HEIGHT, WIDTH, Drawing, Part, Rows, make, write
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -32,10 +32,11 @@ def part(tmp_path):
         image.fill(QColor("#a09070"))
         image.save(str(tmp_path / f"frame_{k:08d}.png"))
         pictures.append(tmp_path / f"frame_{k:08d}.png")
-    ground = np.zeros((12, len(LEGS)), bool)
+    ground = np.zeros((12, 6), bool)
     ground[:, 0] = True
-    return Part("walk", 20, pictures, [rng.normal(size=(12, n)) for n in (9, 5, 4)], [rng.normal(size=(9, 5)), rng.normal(size=(5, 4))], ["a", "b", "c", "d"], ground, np.arange(6) * 2, 0.02,
-                {"Slipping": 0.08, "Step length": 2.5}, "", np.arange(1, 41), np.linspace(-5, 90, 40), 0.9, False)
+    rows = Rows("On the ground", ("front left", "middle left", "hind left", "front right", "middle right", "hind right"), ground, ("three", "others") * 3)
+    return Part("walk", 20, pictures, [rng.normal(size=(12, n)) for n in (9, 5, 4)], [rng.normal(size=(9, 5)), rng.normal(size=(5, 4))], ["a", "b", "c", "d"], rows, np.arange(6) * 2, 0.02,
+                [("8 cm per metre", "standing feet slide")], "", np.arange(1, 41), np.linspace(-5, 90, 40), 0.9, False)
 
 
 def test_a_picture_shows_the_robot_and_which_feet_stand(part):
@@ -75,7 +76,7 @@ def test_an_old_video_is_not_written_over(tmp_path, monkeypatch):
         make("p", ["0"], str(tmp_path / "new.mp4"), views=["front", "side"])
     with pytest.raises(Problem, match="slow"):
         make("p", ["0"], str(tmp_path / "new.mp4"), slow=0)
-    with pytest.raises(Problem, match="Only robots in YARS"):
+    with pytest.raises(Problem, match='has no policy "0"'):
         make("p", ["0"], str(tmp_path / "new.mp4"))
 
 
@@ -165,7 +166,7 @@ def test_the_terminal_command_films_each_part_from_all_views(part, tmp_path, mon
     assert make("a", ["20==It walks", "b:20=Another"], turns=0.25, tell=said.append) == tmp_path / "videos" / "a 20-b 20.mp4"
     assert filmed == [(run, view) for run in ("a", "b") for view in ("front", "side", "top")]
     (first, second), title = drawn[0]
-    assert (first.caption, first.explained, second.caption, title) == ("", "It walks", "Another", "a learns to walk")
+    assert (first.caption, first.explained, second.caption, title) == ("", "It walks", "Another", "a learns to balance the pole")
     assert {len(p.pictures) for p in (first, *first.small)} == {5} and len(said) == 2
 
 
@@ -183,19 +184,100 @@ def test_a_run_stays_where_it_is_until_its_video_is_finished(tmp_path):
     manage.archive(runs, runs / "a")
 
 
-@pytest.mark.parametrize("measures, shown", [
-    ({"Slipping": 0.3, "Step length": 0.0}, False),  # fell over on the spot
-    ({"Slipping": 0.3, "Step length": 0.7}, True),
-    ({"Slipping": 0.3}, True),  # a task without steps
+def svenja():
+    from polar.task import load_task
+
+    return load_task("svenja")()
+
+
+@pytest.mark.parametrize("name", ["svenja", "humanoid", "humanoid_path"])
+def test_each_robot_gets_all_cameras(tmp_path, monkeypatch, name):
+    from polar import task, video
+    from polar.commands import Commands
+
+    Commands(tmp_path / "runs").new_run(name, name="r")
+    file, given = tmp_path / "policy.npz", []
+    file.touch()
+    monkeypatch.setattr(video, "_file", lambda run, which: file)
+    monkeypatch.setattr(video.Policy, "load", lambda file: None)
+
+    class Enough(Exception):
+        pass
+
+    def env(task, settings, **yars):
+        given.append(yars["camera"])
+        raise Enough
+
+    monkeypatch.setattr(task, "make_env", env)
+    for view in video.VIEWS:
+        with pytest.raises(Enough):
+            video.film(tmp_path / "runs" / "r", "0", 12, 25, tmp_path / view, view=view)
+    front, side, top, low = given
+    assert front is None and len(side) == len(top) == 2 and len(low) == 3
+
+
+@pytest.mark.parametrize("measures, seconds, shown", [
+    ({"Slipping": 0.3, "Step length": 0.0}, 4, []),  # fell over on the spot
+    ({"Slipping": 0.3, "Step length": 0.7}, 4, ["30 cm per metre"]),  # too short for whole steps
+    ({"Slipping": 0.3, "Step length": 0.7}, 12, ["30 cm per metre", "0.7 m"]),
+    ({"Slipping": float("nan"), "Step length": 0.7}, 12, ["0.7 m"]),
 ])
-def test_sliding_is_a_number_only_for_who_walked(part, monkeypatch, measures, shown):
-    drawing, written = Drawing("Walk"), []
-    part.measures = measures
-    old = Drawing._text
-    monkeypatch.setattr(Drawing, "_text", lambda self, p, x, y, text, *a, **k: (written.append(text), old(self, p, x, y, text, *a, **k))[1])
-    drawing.begin(part)
-    drawing.frame(3)
-    assert ("30 cm per metre" in written) is shown
+def test_a_task_says_which_measures_are_large_and_when(measures, seconds, shown):
+    from polar.video import figures_of
+
+    assert [value for value, _ in figures_of(svenja(), {}, measures, seconds)] == shown
+
+
+def test_without_a_word_of_the_task_the_measures_with_a_goal_come_first():
+    from polar.task import Task
+    from polar.video import figures_of
+
+    about = {"measures": [{"name": n, "unit": u, "goal": g} for n, u, g in (("Time", "s", [None, None]), ("Grip", "N", [1, None]), ("Lost", "", [None, 0.1]), ("Height", "m", [1, None]))]}
+    assert figures_of(Task(), about, {"Time": 3.0, "Grip": 12.345, "Lost": float("nan"), "Height": 0.5}, 5) == [("12.3 N", "Grip"), ("0.5 m", "Height")]
+
+
+def test_each_robot_shows_its_own_feet_and_one_without_feet_what_it_does():
+    from polar.task import Video, load_task
+    from polar.video import rows_of
+
+    def rows(name, actions, about=None, change=lambda task: None):
+        task = load_task(name)()
+        change(task)
+        names = [v.name.removeprefix("sensor ") for v in task._sensor_values]
+        signals = np.zeros((3, len(names)))
+        signals[:, [i for i, n in enumerate(names) if n in ("contact left foot", "contact binary rear left tarsus")]] = 1
+        return rows_of(task, about or {"actions": []}, names, signals, actions)
+
+    ant = rows("svenja", np.zeros((3, 24)))
+    assert ant.names == ("front left", "middle left", "hind left", "front right", "middle right", "hind right") and ant.values[0].tolist() == [False, False, True, False, False, False]
+    assert [ant.groups.index(g) for g in ant.groups] == [0, 1, 0, 1, 0, 1]
+    for name in ("humanoid", "humanoid_path"):
+        person = rows(name, np.zeros((3, 21)))
+        assert (person.heading, person.names, person.groups) == ("On the ground", ("left foot", "right foot"), ()) and person.values.tolist() == [[True, False]] * 3
+    unnamed = rows("humanoid", np.zeros((3, 21)), change=lambda task: setattr(task, "video", Video()))
+    assert (unnamed.heading, unnamed.names) == ("Contacts", ("left foot", "right foot"))
+    choices = rows("pole", np.array([0, 1, 1]), {"actions": [{"name": "push left"}, {"name": "push right"}]})
+    assert choices.names == ("push left", "push right") and choices.values.tolist() == [[True, False], [False, True], [False, True]] and not choices.course
+    many = rows("pole", np.arange(12.0)[None] * np.array([[-1], [0], [1]]) / 12, {"actions": [{"name": f"motor {i}"} for i in range(12)]})
+    assert many.names == tuple(f"motor {i}" for i in range(4, 12)) and many.course  # those that move most
+
+
+def test_the_drawing_can_show_every_kind_of_rows_and_a_table(part, tmp_path):
+    from dataclasses import replace
+
+    from polar.window import theme
+
+    rng = np.random.default_rng(1)
+    for rows in (Rows("What it does", ("a rather long name of a motor, longer than there is room", "b"), rng.uniform(-1, 1, (12, 2)), course=True), Rows("What it does", (), np.zeros((12, 0)))):
+        drawing = Drawing("Balance")
+        drawing.begin(replace(part, rows=rows))
+        drawing.frame(5)
+    p = np.full((6, 2), 0.5)
+    p[1] = 0, 1
+    drawing.begin(replace(part, layers=[], weights=[], outputs=["left", "right"], table=p, states=np.ones(12, int)))
+    image = drawing.frame(5)
+    across = int(np.ceil(np.sqrt(6 * 560 / 300)))
+    assert image.pixelColor(int(1292 + 1.5 * 560 / across), 116 + 50).name() == theme.SERIES[1]
 
 
 def test_a_caption_that_repeats_the_words_above_it_is_left_out(part, monkeypatch):
@@ -213,9 +295,53 @@ def test_a_caption_that_repeats_the_words_above_it_is_left_out(part, monkeypatch
 def test_the_low_view_goes_round_as_often_as_wanted_however_long_the_film_is():
     from polar import video
 
-    assert [video.camera("low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(180)] * 3
-    assert [video.camera("low", 12, turns)[2] * 12 for turns in (0, 0.1, 0.25, 1, 2)] == [pytest.approx(d) for d in (0, 36, 90, 360, 720)]
-    assert video.camera("side", 12) == video.VIEWS["side"] and video.camera("front", 12) is None
+    ant = svenja()
+    assert [video.camera(ant, "low", seconds)[2] * seconds for seconds in (4, 12, 20)] == [pytest.approx(180)] * 3
+    assert [video.camera(ant, "low", 12, turns)[2] * 12 for turns in (0, 0.1, 0.25, 1, 2)] == [pytest.approx(d) for d in (0, 36, 90, 360, 720)]
+    assert video.camera(ant, "side", 12) == ant.video.views["side"] and video.camera(ant, "front", 12) is None
+
+
+def test_the_cameras_go_by_the_size_of_the_robot_and_where_it_walks():
+    from polar.task import Video, load_task
+    from polar.video import camera
+
+    for name, far in (("humanoid", 3.35), ("humanoid_path", 5.52)):  # as far as the front camera; both walk along x
+        task = load_task(name)()
+        (x, y, z), look = camera(task, "side", 12)
+        assert y < 0 and abs(x) < 0.1 * far and np.hypot(y, z - look[2]) == pytest.approx(0.91 * far, rel=0.02)
+        assert look == (0, 0, 0.95 if name == "humanoid" else 0.4)
+        assert camera(task, "top", 12)[0][2] > 3.9
+    ant = svenja()  # her own places are nearly what would be worked out
+    ant_side = camera(ant, "side", 12)[0]
+    ant.video = Video()
+    assert camera(ant, "side", 12)[0][:2] == pytest.approx(ant_side[:2], abs=0.2)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("control, kind, does", [("any force", "gaussian", "command"), ("left or right", "categorical", "choice"), ("left or right", "table", "choice")])
+def test_a_task_without_yars_is_drawn(tmp_path, monkeypatch, control, kind, does):
+    from polar import video
+    from polar.commands import Commands
+    from polar.policy import Policy
+    from polar.run.folder import read_json
+
+    commands = Commands(tmp_path / "runs")
+    commands.new_run("pole", name="p", **{"task_settings": {"control": control}})
+    about = read_json(tmp_path / "runs" / "p" / "task.json")
+    seen, does_ = [o["name"] for o in about["observations"]], [a["name"] for a in about["actions"]]
+    rng = np.random.default_rng(1)
+    inside = {"q_values": rng.normal(size=(len(about["states"]), 2)), "state_names": about["states"]} if kind == "table" else {"layers": [(rng.normal(size=(4, 8)), np.zeros(8)), (rng.normal(size=(8, len(does_))), np.zeros(len(does_)))]}
+    Policy(kind, seen, does_, version=3, **inside).save(tmp_path / "runs" / "p" / "policies" / "00000003.npz")
+    monkeypatch.setattr(video, "Commands", lambda: commands)
+    monkeypatch.setattr(video, "find_yars", lambda: pytest.fail("not needed"))
+    parts, old = [], video.write
+    monkeypatch.setattr(video, "write", lambda found, *more: parts.extend(found) or old(found, *more))
+    out = make("p", ["3"], str(tmp_path / "p.mp4"), seconds=3, slow=2, tell=lambda text: None)
+    assert out.stat().st_size > 1000
+    (part,) = parts
+    assert part.small == () and part.does == does and part.slow == 2 and (part.table is not None) == (kind == "table")
+    steps = len(part.rows.values)
+    assert len(part.pictures) == round(steps / 50 * 25 * 2) and part.step_of[-1] <= steps - 1
 
 
 def test_runs_that_go_on_from_each_other_are_one_story(part, tmp_path, monkeypatch):
@@ -252,3 +378,23 @@ def test_of_a_run_that_is_gone_the_updates_still_count(tmp_path):
     (tmp_path / "two" / "config.json").write_text(json.dumps({"from": {"run": "gone", "update": 70, "steps": 10}}))
     earlier, steps = video.lessons(tmp_path / "two")
     assert [(s.run, s.end, len(s.updates)) for s in earlier] == [("gone", 70, 0)] and steps == 10
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_the_task_of_the_readme_can_be_filmed_without_a_word_about_videos(tmp_path, monkeypatch):
+    from polar import video
+    from polar.commands import Commands
+    from polar.policy import Policy
+
+    readme = (Path(__file__).parent.parent / "README.md").read_text()
+    code = next(b.partition("```")[0] for b in readme.split("```python\n")[1:] if "class Cart(Task)" in b)
+    (tmp_path / "cart.py").write_text(code)
+    commands = Commands(tmp_path / "runs")
+    commands.new_run(str(tmp_path / "cart.py"), name="c")
+    Policy("gaussian", ["place", "speed"], ["force"], layers=[(np.array([[-1.0], [-1.0]]), np.zeros(1))]).save(tmp_path / "runs" / "c" / "policies" / "00000000.npz")
+    monkeypatch.setattr(video, "Commands", lambda: commands)
+    parts, old = [], video.write
+    monkeypatch.setattr(video, "write", lambda found, out, title, *more: parts.extend((*found, title)) or old(found, out, title, *more))
+    make("c", ["0"], str(tmp_path / "c.mp4"), seconds=3, tell=lambda text: None)
+    part, title = parts
+    assert title == "c learns" and part.rows.names == ("force",) and part.figures[0][1] == "distance"

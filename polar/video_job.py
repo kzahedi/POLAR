@@ -40,7 +40,7 @@ def work_folder(commands: Commands) -> Path:
 def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps: int, views: list[str] | str | None, slow: float, turns: float, title: str, out: str, preview: bool) -> dict:
     """Checks everything, starts the process and comes back as soon as it works."""
     from polar.run.changes import number
-    from polar.video import check
+    from polar.video import check, usual_title
 
     name, work = run if commands.story(run) else commands.path(run).name, work_folder(commands)
     seconds, slow, fps = number("seconds", seconds, 3, 600), number("slow", slow), number("fps", fps, whole=True)
@@ -56,7 +56,7 @@ def begin(commands: Commands, run: str, parts: list | None, seconds: float, fps:
         target.unlink(missing_ok=True)
     check(wanted, seconds, fps, views, slow, turns, target)
     work.mkdir(parents=True, exist_ok=True)
-    _start({"work": str(work), "run": name, "title": title or f"{name} learns to walk", "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow, "turns": turns,
+    _start({"work": str(work), "run": name, "title": title or usual_title(name, read_json(wanted[0].run / "config.json")["task"]["file"]), "file": str(target), "preview": bool(preview), "seconds": seconds, "fps": fps, "views": views, "slow": slow, "turns": turns,
             "parts": [{"folder": str(w.run.resolve()), "policy": w.policy, "caption": w.caption, "explained": w.explained} for w in wanted]})
     return progress(commands)
 

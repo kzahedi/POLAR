@@ -189,14 +189,16 @@ def test_a_preview_is_shown(app, panel, tmp_path):
     assert not panel.picture.pixmap().isNull() and panel.previewed.text() == "Part 2"
 
 
-def test_finished_videos_are_listed_and_a_robot_without_yars_cannot_be_filmed(app, panel):
+def test_finished_videos_are_listed_and_a_task_without_yars_has_one_view(app, panel):
     panel.commands.there = [{"name": "old walk", "file": "/nowhere/old walk.mp4", "time": time.time(), "seconds": 47.8, "megabytes": 67.1}]
     folder = panel.folder / "pole"
     shutil.copytree(panel.folder / "other", folder)
     task = json.loads((folder / "task.json").read_text()) | {"uses_yars": False}
     (folder / "task.json").write_text(json.dumps(task))
     panel.show_run(RunData(folder))
-    assert not panel.choices.isVisible() and not panel.ready.isVisible() and "Only robots in YARS" in panel.cannot.text()
+    assert panel.choices.isVisible() and panel.ready.isVisible() and not panel.kind.isVisible() and not panel.views[0].isVisible() and panel._views() == ["front"]
+    panel.show_run(RunData(panel.folder / "other"))
+    assert panel.kind.isVisible() and panel.views[0].isVisible() and len(panel._views()) == 3
     spin(app, lambda: panel.shown)
     said = [w.text() for w in panel.finished.findChildren(type(panel.cannot))]
     assert {"old walk", "48 s", "67 MB"} <= set(said)

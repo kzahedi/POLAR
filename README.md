@@ -135,7 +135,7 @@ Friction and slope can be changed. A push cannot: YARS moves a robot only by its
 .venv/bin/polar video svenja-1 0 20 100 --title "Svenja learns to walk"
 ```
 
-This films the policies of these updates and puts next to the robot which feet stand, how active the network is, and where on the learning curve she is. All three views show the same walk. More words and slow motion:
+This films the policies of these updates and puts next to the robot which feet stand, how active the network is, and where on the learning curve she is. It works for every task: a robot without sensors in its feet shows what its policy does instead, a table takes the place of the network, and the cameras go by the size of the robot and by where it walks. All three views show the same walk. More words and slow motion:
 
 ```sh
 .venv/bin/polar video svenja-1 "0==Her feet still slide." "100==Now they hold." --views side front top --slow 2
@@ -154,7 +154,7 @@ In the Video tab choose "walk, all runs" above the learning curve.
 
 The views are `front`, `side`, `top` and `low`, which goes round the robot: half way in each part of the video, or as often as `--turns` says (0.1, 0.25, 1, 2; with 0 it stands still).
 
-It needs `ffmpeg` and a robot in YARS, whose window opens for a moment for each view. The file is put in the folder `videos` next to the runs.
+It needs `ffmpeg`. For a robot in YARS, its window opens for a moment for each view; a task without YARS is drawn, and there is one view of it. The file is put in the folder `videos` next to the runs.
 
 The Video tab of the window does the same: click on the learning curve to choose the policies, or let POLAR suggest them, write the words, look at a preview, and go on working while the video is made. Finished videos are listed there too.
 
@@ -223,6 +223,19 @@ class Cart(Task):
 ```
 
 Save it as `cart.py` and choose the file under "New run", or type `.venv/bin/polar new cart.py --start`. For a robot in YARS, `robot = "robot.json"` takes the place of `actions` and `move`; `polar/tasks/svenja` is a complete example.
+
+Videos of your task work as they are. To choose yourself what they show, add `video`; whatever you leave out is worked out from the robot:
+
+```python
+from polar.task import Foot, Highlight, Video
+
+    video = Video(
+        learns="to walk",  # the title: "cart-1 learns to walk"
+        feet=(Foot("left foot", "contact left foot"), Foot("right foot", "contact right foot")),  # name, and sensor in the robot file
+        highlights=(Highlight("Speed", "speed", "{:.1f} m/s"),),  # at most two measures in large figures
+        views={"side": ((0, -3, 1.4), (0, 0, 1))},  # where the camera stands and what it looks at, in m from the robot
+    )
+```
 
 ## With Claude
 

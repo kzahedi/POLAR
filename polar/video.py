@@ -2,6 +2,9 @@
 
 Each part shows one policy. YARS films the robot, and the same steps are drawn next to it: which feet stand, how active
 the network is, and where on the learning curve this policy is. All policies get the same start, so they can be compared.
+
+Nothing in here knows a certain robot. A task can say what its video shows (`video`, see Video in polar/task.py); what
+it does not say is worked out from the robot. A task without YARS is drawn by polar/drawn.py.
 """
 
 from __future__ import annotations
@@ -13,8 +16,9 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from math import dist, hypot
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 import numpy as np
 
@@ -23,16 +27,20 @@ from polar.live import Loan, policy_file
 from polar.policy import Policy
 from polar.run.folder import IN_USE, Lock, Problem, read_json, replace
 from polar.rundata import RunData
-from polar.yars import YarsError, find_yars
+from polar.yars import YarsError, find_yars, read_camera, read_contacts
+
+if TYPE_CHECKING:
+    from polar.task import Foot, Task
 
 WIDTH, HEIGHT = 1920, 1080
 LEFT, TOP, GAP = 40, 116, 12
 LARGE, SMALL, ALONE = (1200, 620), (594, 300), (1200, 932)  # the pictures of YARS: with two small ones below, or alone
 RIGHT, RIGHT_END = 1292, 1852  # the column next to them
-LEGS = ("front left", "centre left", "rear left", "front right", "centre right", "rear right")
-FIRST = ("front left", "centre right", "rear left")  # these three stand together in a tripod gait
+MOST_ROWS = 8  # feet or commands that are shown
 PAST = 8.0  # seconds that the steps go back
-VIEWS = {"front": None, "side": ((7.0, 0.4, 1.9), (0.0, 0.0, 0.8)), "top": ((0.5, 0.0, 9.5), (0.0, 0.0, 0.0)), "low": ((6.4, 5.2, 2.6), (0.0, 0.0, 0.8))}  # front: as the robot file has it
+# Where the cameras stand: to the right of the robot, ahead of it and above the point they look at, as shares of the distance of the front camera, which shows the whole robot. front: as the task or the robot file has it
+VIEWS = {"front": None, "side": (0.9, 0.05, 0.15), "top": (0.06, 0.0, 1.2), "low": (0.8, 0.65, 0.25)}
+USUAL = (5.0, 5.0, 5.5), (0.0, 0.0, 2.0)  # for a robot file without a camera
 ROUND = ("low",)  # these go round the robot; from high enough to see the ground turn, so nobody thinks that the robot turns
 TURNS = 0.5  # how often they go round it in each part, if nobody says it
 VIEW_NAMES = {"front": "from the front", "side": "from the side", "top": "from above", "low": "from low down"}
@@ -51,6 +59,17 @@ class Stretch:
 
 
 @dataclass
+class Rows:
+    """What happens over time, one line below the other: bars while a foot stands or a choice is taken, or the course of commands from -1 to 1."""
+
+    heading: str
+    names: tuple[str, ...]
+    values: np.ndarray  # (steps, rows)
+    groups: tuple[str, ...] = ()  # for each row, if they have any
+    course: bool = False
+
+
+@dataclass
 class Part:
     """One policy at work: a picture for each moment and what belongs to it."""
 
@@ -60,10 +79,10 @@ class Part:
     layers: list[np.ndarray]  # each (steps, neurons)
     weights: list[np.ndarray]
     outputs: list[str]
-    ground: np.ndarray  # (steps, legs)
+    rows: Rows
     step_of: np.ndarray  # for each picture the step it shows
     dt: float
-    measures: dict[str, float]
+    figures: list[tuple[str, str]]  # the most important measures, as they are written, and what they are
     ended: str
     updates: np.ndarray
     returns: np.ndarray
@@ -76,6 +95,9 @@ class Part:
     small: tuple[Part, ...] = ()  # the same walk from elsewhere
     file: Path = Path()  # a copy of the policy, since "newest" may be another one a moment later
     story: tuple[Stretch, ...] = ()  # all runs that led here, the first one first, and this one
+    does: str = "joint"  # what one output of the network is
+    table: np.ndarray | None = None  # (states, actions), if it has no network
+    states: np.ndarray | None = None  # for each step, with a table
 
     @property
     def before(self) -> int:
@@ -94,9 +116,61 @@ class Wanted:
     explained: str = ""
 
 
-def camera(view: str, seconds: float, turns: float = TURNS) -> tuple | None:
+def camera(task: Task, view: str, seconds: float, turns: float = TURNS) -> tuple | None:
     """Where it stands, what it looks at and, if it goes round the robot, how many degrees in each second of the walk."""
-    return (*VIEWS[view], 360 * turns / seconds) if view in ROUND else VIEWS[view]
+    if VIEWS[view] is None:
+        return None
+    if not (place := task.video.views.get(view)):
+        front, look = task.camera or read_camera(task.robot_file()) or USUAL
+        far, (x, y) = dist(front, look), np.array(task.ahead) / hypot(*task.ahead)
+        right, ahead, up = (far * share for share in VIEWS[view])
+        place = (look[0] + right * y + ahead * x, look[1] - right * x + ahead * y, look[2] + up), tuple(look)
+    return (*place[:2], 360 * turns / seconds) if view in ROUND else tuple(place[:2])
+
+
+def usual_title(name: str, task_file: str) -> str:
+    """The usual words at the top."""
+    from polar.task import load_task
+
+    try:
+        learns = load_task(task_file).video.learns
+    except Exception:  # noqa: BLE001 - the task file of a person may be gone or broken, and this is only a title
+        learns = ""
+    return f"{name} learns {learns}".strip()
+
+
+def feet_of(task: Task, names: list[str]) -> list[Foot]:
+    """The feet that the task names, or else all contacts. names: what the robot reports."""
+    from polar.task import Foot
+
+    if task.video.feet:
+        return [f for f in task.video.feet if f.sensor in names]
+    found = [n for c in read_contacts(task.robot_file(), task.build) if (n := c.removeprefix("sensor ")) in names] if task.robot else []
+    plain = lambda n: " ".join(w for w in n.split() if w not in ("contact", "binary", "sensor")) or n
+    return [Foot(plain(n), n) for n in found][:MOST_ROWS]
+
+
+def rows_of(task: Task, about: dict, names: list[str], signals: np.ndarray, actions: np.ndarray) -> Rows:
+    """Which feet stand. For a robot without any: what the policy does. signals: (steps, names); actions: (steps, commands), or (steps,) for choices."""
+    if feet := feet_of(task, names):
+        groups = tuple(f.group for f in feet)
+        return Rows("On the ground" if task.video.feet else "Contacts", tuple(f.name for f in feet), signals[:, [names.index(f.sensor) for f in feet]] > 0.5, groups if any(groups) else ())
+    called = [a["name"] for a in about["actions"]]
+    if actions.ndim == 1:
+        most = sorted(np.argsort(-np.bincount(actions, minlength=len(called)), kind="stable")[:MOST_ROWS])
+        return Rows("What it does", tuple(called[i] for i in most), actions[:, None] == np.array(most))
+    most = sorted(np.argsort(-actions.std(0), kind="stable")[:MOST_ROWS])
+    return Rows("What it does", tuple(called[i] for i in most), actions[:, most], course=True)
+
+
+def figures_of(task: Task, about: dict, measures: dict[str, float], seconds: float) -> list[tuple[str, str]]:
+    """At most two measures in large figures. One without a value is left out."""
+    value = lambda name: v if (v := measures.get(name)) is not None and np.isfinite(v) else None
+    if shown := task.video.highlights:
+        return [(h.form.format(value(h.measure) * h.times), h.text) for h in shown
+                if value(h.measure) is not None and seconds >= h.seconds and (not h.needs or (value(h.needs[0]) or 0) > h.needs[1])][:2]
+    known = sorted(about.get("measures", []), key=lambda m: all(g is None for g in m.get("goal") or [None]))
+    return [(f"{value(m['name']):.3g} {m['unit']}".strip(), m["name"]) for m in known if value(m["name"]) is not None][:2]
 
 
 def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: int = 100, view: str = "front", size: tuple[int, int] = ALONE, slow: float = 1.0, turns: float = TURNS, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
@@ -108,7 +182,9 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
     policy, loan, env = Policy.load(file), Loan(run), None
     task = load_task(config["task"]["file"])
     settings = settings_of(task, config)
-    rate, physics = round(about["steps_per_second"]), json.loads(Path(task(settings).robot_file()).read_text())["yars"]["simulator"]["frequency"]
+    made_task = task(settings)
+    yars, rate = about.get("uses_yars", True), round(about["steps_per_second"])
+    physics = json.loads(made_task.robot_file().read_text())["yars"]["simulator"]["frequency"] if yars else rate
     every = max(round(physics / fps / slow), 1)  # physics of YARS from one picture to the next
     folder.mkdir(parents=True, exist_ok=True)
     copy = Path(shutil.copy(file, folder / "policy.npz"))
@@ -116,20 +192,22 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         tell(f"{run.name} is older than some settings of its task, these are as they were then: {new}")
     loan.take()
     try:
-        env = make_env(task, settings, window=True, geometry=f"{size[0]}x{size[1]}+60+60", film=folder, film_every=every, camera=camera(view, seconds, turns))
+        env = make_env(task, settings, **({"window": True, "geometry": f"{size[0]}x{size[1]}+60+60", "film": folder, "film_every": every, "camera": camera(made_task, view, seconds, turns)} if yars else {}))
         x = np.asarray(env.reset(seed), np.float32)
-        names, layers, ground, ended = list(env.signals()), [], [], ""
+        names, looks, states, seen, signals, actions, ended = list(env.signals()), [], [], [], [], [], ""
         made = [_pictures(folder)]  # how many there are at the start and after each step
-        feet = [next((i for i, n in enumerate(names) if n.startswith("contact") and leg in n), -1) for leg in LEGS]
         rng = np.random.default_rng(seed)
         for k in range(steps := round(seconds * rate)):
-            layers.append(policy.look(x)["layers"])
-            s = env.step(np.clip(policy.act(x, env.state(), rng, False)[0], -1, 1))
+            states.append(env.state())
+            looks.append(policy.look(x, states[-1])["layers"])
+            action = policy.act(x, states[-1], rng, False)[0]
+            actions.append(action if about.get("discrete") else np.clip(action, -1, 1))
+            s = env.step(actions[-1])
             x = np.asarray(s.observation, np.float32)
-            values = list(env.signals().values())
-            ground.append([values[i] > 0.5 if i >= 0 else False for i in feet])
+            seen.append(x)
+            signals.append(list(env.signals().values()))
             made.append(_pictures(folder))
-            told((k + 1) / steps)
+            told((k + 1) / steps * (1 if yars else 0.5))
             if s.ended:
                 ended = s.ended
                 break
@@ -138,22 +216,45 @@ def film(run: Path, which: str, seconds: float, fps: int, folder: Path, seed: in
         if env is not None:
             env.close()
         loan.give_back()
-    pictures = sorted(folder.glob("frame_*.png"))
-    try:
-        which, step_of, missing = in_time(made, physics // rate, every)
-    except Problem as e:
-        raise Problem(f"The view {VIEW_NAMES[view]} is missing. {e}") from None
-    if missing > 0.02:
-        tell(f"{run.name} from the {view}: {missing:.0%} of the pictures are missing, the one before stays a little longer")
+    if yars:
+        pictures = sorted(folder.glob("frame_*.png"))
+        try:
+            which, step_of, missing = in_time(made, physics // rate, every)
+        except Problem as e:
+            raise Problem(f"The view {VIEW_NAMES[view]} is missing. {e}") from None
+        if missing > 0.02:
+            tell(f"{run.name} {VIEW_NAMES[view]}: {missing:.0%} of the pictures are missing, the one before stays a little longer")
+        pictures, slower = [pictures[i] for i in which], physics / fps / every
+    else:
+        step_of = np.minimum(np.arange(max(round(len(seen) / rate * fps * slow), 1)) * rate / fps / slow, len(seen) - 1).astype(int)
+        pictures, slower = _drawn(about, folder, size, np.array(seen), actions, step_of, round(PAST * rate), told), slow
     data = RunData(run)
     before = [line for line in data.metrics if line["update"] <= max(policy.version, 0)]
     updates, returns = curve(data)
     earlier, walked = lessons(run)
     steps = walked + (before[-1]["steps"] if before else 0)
     story = (*earlier, Stretch(run.name, max(int(updates[-1]) if len(updates) else 0, policy.version), updates, returns))
-    return Part(run.name, policy.version, [pictures[i] for i in which], [np.stack([a[k] for a in layers]) for k in range(len(layers[0]))],
-                [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], np.array(ground), step_of, 1 / rate, measures, ended,
-                updates, returns, steps / rate / 3600, policy.version == 0 and copies(config, about), slow=physics / fps / every, view=view, file=copy, story=story)
+    does = "choice" if about.get("discrete") else "joint" if yars else "command"
+    return Part(run.name, policy.version, pictures, [np.stack([a[k] for a in looks]) for k in range(len(looks[0]))],
+                [np.asarray(layer[0]) for layer in policy.layers()], [a["name"] for a in about["actions"]], rows_of(env.task, about, names, np.array(signals), np.array(actions)), step_of, 1 / rate,
+                figures_of(env.task, about, measures, len(seen) / rate), ended, updates, returns, steps / rate / 3600, policy.version == 0 and copies(config, about), slow=slower, view=view, file=copy, story=story,
+                does=does, table=policy.table(), states=np.array(states))
+
+
+def _drawn(about: dict, folder: Path, size: tuple[int, int], seen: np.ndarray, actions: list, step_of: np.ndarray, most: int, told: Callable[[float], None]) -> list[Path]:
+    """The pictures of a task that has no simulator."""
+    from PySide6.QtGui import QGuiApplication
+
+    from polar.drawn import picture
+
+    app = QGuiApplication.instance() or QGuiApplication(["polar"])  # noqa: F841 - it writes only as long as this is there
+    files = {}
+    for n, k in enumerate(steps := np.unique(step_of).tolist()):
+        files[k] = folder / f"frame_{k:08d}.png"
+        if not picture(about, size, seen[: k + 1], actions[k], most).save(str(files[k])):
+            raise Problem(f"The picture {files[k]} could not be written")
+        told(0.5 + 0.5 * (n + 1) / len(steps))
+    return [files[k] for k in step_of.tolist()]
 
 
 def lessons(run: Path) -> tuple[list[Stretch], int]:
@@ -183,12 +284,14 @@ def join(parts: list[Part]) -> None:
 
 
 def _file(run: Path, which: str) -> Path:
-    if not read_json(run / "task.json").get("uses_yars", True):
-        raise Problem("Only robots in YARS can be filmed")
     file = policy_file(run, which)
     if not file.exists():
         raise Problem(f'"{run.name}" has no policy "{which}". The command policies shows all there are')
     return file
+
+
+def in_yars(run: Path) -> bool:
+    return read_json(run / "task.json").get("uses_yars", True)
 
 
 def copies(config: dict, about: dict) -> bool:
@@ -238,6 +341,8 @@ class Drawing:
         from polar.window.view_network import placed
 
         self.part = part
+        if part.table is not None:
+            return
         x0, y0, w, h = RIGHT, 128, RIGHT_END - RIGHT, 300
         sizes = [part.weights[0].shape[0]] + [a.shape[1] for a in part.weights]
         orders = [np.arange(sizes[0]), *placed(part.weights, np.arange(sizes[0], dtype=float)), np.arange(sizes[-1])]
@@ -327,28 +432,71 @@ class Drawing:
             self._text(p, 1240, 92, more, 22, theme.MUTED, right=True)
 
     def _steps(self, p, theme, step: int) -> None:
-        """Bars while a foot stands. Now is on the right."""
-        from PySide6.QtCore import QLineF, QRectF, Qt
+        """Bars while a foot stands, or the course of what the policy does. Now is on the right."""
+        from PySide6.QtCore import QLineF, QPointF, QRectF
+        from PySide6.QtGui import QColor, QPen, QPolygonF
+
+        part, rows, right, top = self.part, self.part.rows, RIGHT_END, 556
+        self._text(p, RIGHT, 512, rows.heading, 24, theme.TEXT, bold=True)
+        if not (n := len(rows.names)):
+            return
+        high = min(34, 132 / n)
+        size = min(17, int(high) - 1)
+        left = RIGHT + min(max(116, max(self._width(name, size) for name in rows.names) + 14), 240)
+        groups = list(dict.fromkeys(rows.groups))
+        x = left
+        for k, words in enumerate(groups):
+            p.fillRect(QRectF(x, 526, 16, 14), QColor(theme.SERIES[k % len(theme.SERIES)]))
+            x += 24 + self._text(p, x + 24, 540, words, 17, theme.MUTED) + 22
+        scale, begin = (right - left) / PAST, max(0, step + 1 - int(PAST / part.dt))
+        for k, name in enumerate(rows.names):
+            y = top + k * high
+            colour = QColor(theme.SERIES[(groups.index(rows.groups[k]) if groups else k if n <= 2 else 0) % len(theme.SERIES)])
+            self._text(p, RIGHT, y + high / 2 + size * 0.33, self._short(name, size, left - RIGHT - 10), size, theme.MUTED)
+            p.fillRect(QRectF(left, y + 2, right - left, high - 4), QColor(theme.SURFACE))
+            past = rows.values[begin : step + 1, k]
+            if rows.course:
+                p.setPen(QPen(colour, 2))
+                p.drawPolyline(QPolygonF([QPointF(right - (len(past) - 1 - i) * part.dt * scale, y + high / 2 - float(v) * (high / 2 - 3)) for i, v in enumerate(past)]))
+                continue
+            on = np.concatenate([[0], past.astype(int), [0]])
+            for a, b in zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1)):
+                xa, xb = right - (len(past) - a) * part.dt * scale, right - (len(past) - b) * part.dt * scale
+                p.fillRect(QRectF(xa, y + 2, xb - xa, high - 4), colour)
+        p.setPen(QPen(QColor(theme.TEXT), 2))
+        p.drawLine(QLineF(right, top - 4, right, top + n * high + 2))
+
+    def _short(self, text: str, size: int, wide: float) -> str:
+        """Cut off if there is not enough room."""
+        if self._width(text, size) <= wide:
+            return text
+        while text and self._width(text + "…", size) > wide:
+            text = text[:-1]
+        return text + "…"
+
+    def _table(self, p, theme, step: int) -> None:
+        """One field for each state, in the colour of what it does there. The stronger, the surer. The present state has a frame."""
+        from PySide6.QtCore import QRectF, Qt
         from PySide6.QtGui import QColor, QPen
 
-        part, left, right, top, row = self.part, RIGHT + 116, RIGHT_END, 556, 22
-        self._text(p, RIGHT, 512, "On the ground", 24, theme.TEXT, bold=True)
-        x = left
-        for k, words in enumerate(("three legs that stand together", "the other three")):
-            p.fillRect(QRectF(x, 526, 16, 14), QColor(theme.SERIES[k]))
-            x += 24 + self._text(p, x + 24, 540, words, 17, theme.MUTED) + 22
-        scale = (right - left) / PAST
-        for k, leg in enumerate(LEGS):
-            y = top + k * row
-            self._text(p, RIGHT, y + 16, leg.replace("centre", "middle").replace("rear", "hind"), 17, theme.MUTED)
-            p.fillRect(QRectF(left, y + 2, right - left, row - 4), QColor(theme.SURFACE))
-            on = np.concatenate([[0], part.ground[max(0, step + 1 - int(PAST / part.dt)): step + 1, k].astype(int), [0]])
-            begin, n = max(0, step + 1 - int(PAST / part.dt)), len(on) - 2
-            for a, b in zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1)):
-                xa, xb = right - (n - a) * part.dt * scale, right - (n - b) * part.dt * scale
-                p.fillRect(QRectF(xa, y + 2, xb - xa, row - 4), QColor(theme.SERIES[0 if leg in FIRST else 1]))
-        p.setPen(QPen(QColor(theme.TEXT), 2))
-        p.drawLine(QLineF(right, top - 4, right, top + 6 * row + 2))
+        part, table = self.part, self.part.table
+        self._text(p, RIGHT, 58, "The table", 24, theme.TEXT, bold=True)
+        x = RIGHT
+        for k, name in enumerate(part.outputs[:4]):
+            p.fillRect(QRectF(x, 74, 16, 14), QColor(theme.SERIES[k]))
+            x += 24 + self._text(p, x + 24, 88, name, 18, theme.MUTED) + 22
+        n, wide, high, top = len(table), RIGHT_END - RIGHT, 300, 116
+        across = max(int(np.ceil(np.sqrt(n * wide / high))), 1)
+        w, h = wide / across, high / int(np.ceil(n / across))
+        field = lambda s: QRectF(RIGHT + s % across * w + 1, top + s // across * h + 1, w - 2, h - 2)
+        even = 1 / table.shape[1]
+        for s, best in enumerate(table.argmax(1).tolist()):
+            sure = (float(table[s, best]) - even) / max(1 - even, 1e-9)
+            p.fillRect(field(s), theme.tint(theme.SERIES[best % len(theme.SERIES)], 0.12 + 0.88 * sure))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(theme.TEXT), 3))
+        p.drawRect(field(int(part.states[step])))
+        self._text(p, RIGHT, 456, f"{n} states, the present one has a frame", 18, theme.MUTED)
 
     def _network(self, p, theme, step: int) -> None:
         """Brighter is more active. A connection is as bright as what goes through it."""
@@ -356,6 +504,8 @@ class Drawing:
         from PySide6.QtGui import QColor, QPen
 
         part = self.part
+        if part.table is not None:
+            return self._table(p, theme, step)
         self._text(p, RIGHT, 58, "The neural network", 24, theme.TEXT, bold=True)
         self._text(p, RIGHT, 88, "brighter means more active", 18, theme.MUTED)
         accent, dark = np.array(QColor(theme.ACCENT).getRgb()[:3]), np.array(QColor(theme.LINE).getRgb()[:3])
@@ -374,8 +524,9 @@ class Drawing:
                 p.drawEllipse(QPointF(x, y), size, size)
         inner = " and ".join(str(len(ys)) for _, ys in self.places[1:-1])
         self._text(p, 1280, 456, f"{len(self.places[0][1])} senses", 18, theme.MUTED)
-        self._text(p, 1572, 456, f"{inner} neurons", 18, theme.MUTED, middle=True)
-        self._text(p, 1864, 456, f"{len(part.outputs)} joints", 18, theme.MUTED, right=True)
+        if inner:
+            self._text(p, 1572, 456, f"{inner} neurons", 18, theme.MUTED, middle=True)
+        self._text(p, 1864, 456, f"{len(part.outputs)} {part.does}{'s' if len(part.outputs) != 1 else ''}", 18, theme.MUTED, right=True)
 
     def _curve(self, p, theme) -> None:
         from PySide6.QtCore import QLineF, QPointF, Qt
@@ -413,12 +564,9 @@ class Drawing:
                 p.drawEllipse(dot, 9, 9)
             self._text(p, left, 914, "start", 17, theme.MUTED)
             self._text(p, right, 914, f"{total:,} updates", 17, theme.MUTED, right=True)
-        for x, name, text in ((1292, "Slipping", "standing feet slide"), (1600, "Step length", "length of a step")):
-            steps = part.measures.get("Step length", 1.0) > 0.1  # who falls over on the spot has not slid along a way
-            if name in part.measures and (len(part.ground) * part.dt >= 10 or name == "Slipping" and steps):  # a short clip has too few whole steps
-                v = part.measures[name]
-                self._text(p, x, 1000, f"{v * 100:.0f} cm per metre" if name == "Slipping" else f"{v:.1f} m", 34, theme.TEXT, bold=True)
-                self._text(p, x, 1032, text, 18, theme.MUTED)
+        for x, (value, text) in zip((1292, 1600), part.figures):
+            self._text(p, x, 1000, self._short(value, 34, 285), 34, theme.TEXT, bold=True)
+            self._text(p, x, 1032, self._short(text, 18, 285), 18, theme.MUTED)
 
 
 def write(parts: list[Part], out: Path, title: str, fps: int, tell: Callable[[str], None] = print, told: Callable[[int, float], None] = lambda part, share: None) -> Path:
@@ -475,19 +623,22 @@ def check(parts: list[Wanted], seconds: float, fps: int, views: tuple[str, ...] 
         _file(part.run, part.policy)
     if not shutil.which("ffmpeg"):
         raise Problem("ffmpeg is needed to write a video, and it was not found")
-    try:
-        find_yars()
-    except YarsError as e:
-        raise Problem(str(e)) from None
+    if any(in_yars(part.run) for part in parts):
+        try:
+            find_yars()
+        except YarsError as e:
+            raise Problem(str(e)) from None
 
 
 def shoot(part: Wanted, space: Path, seconds: float, fps: int, views: tuple[str, ...] | list[str], slow: float = 1.0, turns: float = TURNS, tell: Callable[[str], None] = print, told: Callable[[float], None] = lambda share: None) -> Part:
-    """Films one part from all views."""
+    """Films one part from all views. A task without YARS is drawn, and there is only one view of it."""
+    if not in_yars(part.run):
+        views = views[:1]
     walks: list[Part] = []
     for v, view in enumerate(views):  # the same walk again for each view: from the same start it is the same to the last digit
         size = ALONE if len(views) == 1 else SMALL if v else LARGE
         walks.append(film(part.run, part.policy if not walks else str(walks[0].file), seconds, fps, space / str(v), view=view, size=size, slow=slow, turns=turns, tell=tell if not v else lambda text: None, told=lambda share, v=v: told((v + share) / len(views))))
-    if any(not np.array_equal(w.ground, walks[0].ground) for w in walks):
+    if any(w.rows.names != walks[0].rows.names or not np.array_equal(w.rows.values, walks[0].rows.values) for w in walks):
         raise Problem("The walk was not the same from each view. Try again, or with one view")
     shortest = min(len(w.pictures) for w in walks)
     for w in walks:  # all end with the same step
@@ -568,4 +719,4 @@ def make(run: str, policies: list[str], out: str = "", seconds: float = 12.0, fp
         wanted = [read_part(commands, run, words) for words in policies]
     target = Path(out).expanduser().resolve() if out else videos_folder(commands.folder) / f"{name} {'-'.join(p.partition('=')[0].replace(':', ' ') for p in policies) or 'all'}.mp4"
     check(wanted, seconds, fps, views, slow, turns, target)
-    return produce(wanted, target, title or f"{name} learns to walk", seconds, fps, views, slow, turns, tell)
+    return produce(wanted, target, title or usual_title(name, read_json(wanted[0].run / "config.json")["task"]["file"]), seconds, fps, views, slow, turns, tell)

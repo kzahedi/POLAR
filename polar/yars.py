@@ -192,6 +192,19 @@ def read_robot(path: Path, build: Callable[[dict], None] = _nothing) -> tuple[li
     return sensors, motors, rates.decisions
 
 
+def read_contacts(path: Path, build: Callable[[dict], None] = _nothing) -> list[str]:
+    """The names of all sensors that say whether a part touches something."""
+    return [s["name"] for s in _open(path, build)[1].get("sensors", []) if s.get("#tag") == "binaryContact"]
+
+
+def read_camera(path: Path) -> tuple | None:
+    """Where the camera of the robot file stands and what it looks at."""
+    camera = ((json.loads(Path(path).read_text())["yars"].get("screens") or {}).get("screen") or {}).get("camera") or {}
+    if not camera.get("position") or not camera.get("lookAt"):
+        return None
+    return tuple(tuple(float(camera[k].get(a, 0)) for a in "xyz") for k in ("position", "lookAt"))
+
+
 def _resolve(value, base: Path):
     """The same file with full paths for all shapes that are named relative to it."""
     if isinstance(value, dict):

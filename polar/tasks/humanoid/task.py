@@ -5,7 +5,7 @@ from math import cos, exp, hypot, pi, radians, sin
 import numpy as np
 
 from polar.api import Channel, Setting
-from polar.task import Clock, Rate, Task, end, measure, observation, reward
+from polar.task import Clock, Foot, Highlight, Rate, Task, Video, end, measure, observation, reward
 
 SIDES = ("left", "right")
 SOLE = np.array([-0.125, 0.125])  # m, heel and toes from the middle of a foot
@@ -42,6 +42,8 @@ class Humanoid(Task):
 
     name = "Humanoid walks"
     robot = "humanoid.json"
+    video = Video("to walk", tuple(Foot(f"{s} foot", f"contact {s} foot") for s in SIDES),
+                  (Highlight("Speed", "speed", "{:.1f} m/s", seconds=5), Highlight("Step length", "length of a step", "{:.0f} cm", 100, seconds=5)))
     discount = 0.99
     solver_iterations = 50  # half of its file, to learn faster. Tests and videos use all
     settings = (
