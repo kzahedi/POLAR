@@ -10,6 +10,8 @@ The first robot is Svenja, a simulated ant with six legs and 24 joints. She lear
 
 **[Watch how she learned it](https://www.youtube.com/watch?v=1z0EowgQ8gU)** (video, 1:50): from her first fall to a minute of walking, with her neural network and her feet on the ground next to her.
 
+**A minute of walking, rendered in Blender:** [Svenja](https://www.youtube.com/watch?v=k7mSkt_nWgU) and [a humanoid robot](https://www.youtube.com/watch?v=FDYlXsFuEdo) that learned with POLAR as well, in the project [human-walk](https://github.com/kzahedi/human-walk).
+
 ## What it can do
 
 - **Methods:** PPO, SAC, TD3, and Q-learning with a table for small tasks.
